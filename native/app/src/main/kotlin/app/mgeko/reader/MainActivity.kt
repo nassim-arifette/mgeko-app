@@ -1,6 +1,16 @@
 package app.mgeko.reader
 
+import android.content.Intent
 import android.os.Bundle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.mgeko.reader.data.Release
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,6 +31,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.mgeko.reader.reader.ReaderActivity
 import app.mgeko.reader.ui.BrowseScreen
+import app.mgeko.reader.ui.DownloadsScreen
 import app.mgeko.reader.ui.HistoryScreen
 import app.mgeko.reader.ui.HomeScreen
 import app.mgeko.reader.ui.LibraryScreen
@@ -29,15 +40,42 @@ import app.mgeko.reader.ui.MgekoTheme
 import app.mgeko.reader.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
+    /** Slug of a series opened from a `mgeko://manga/{slug}` link or a notification. */
+    private val deepLink = MutableStateFlow<String?>(null)
+
+    private fun handle(intent: Intent?) {
+        val u = intent?.data ?: return
+        if (u.scheme == "mgeko" && u.host == "manga") u.pathSegments.firstOrNull()?.let { deepLink.value = it }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handle(intent)
         val app = application as App
-        val tabs = listOf("home" to "Home", "browse" to "Browse", "library" to "Library", "history" to "History", "settings" to "Settings")
+        val tabs = listOf("home" to "Home", "browse" to "Browse", "library" to "Library", "history" to "History", "downloads" to "Saved", "settings" to "Settings")
         setContent {
             val settings by app.prefs.settings.collectAsState()
             MgekoTheme(settings.theme) {
                 val nav = rememberNavController()
+                val link by deepLink.collectAsState()
+                LaunchedEffect(link) { link?.let { nav.navigate("manga/$it"); deepLink.value = null } }
+                var update by remember { mutableStateOf<Release?>(null) }
+                LaunchedEffect(Unit) { if (settings.autoUpdate) update = runCatching { app.updater.check() }.getOrNull() }
+                update?.let { r ->
+                    AlertDialog(
+                        onDismissRequest = { update = null },
+                        title = { Text("Update to v${r.version}?") },
+                        text = { Text(r.notes.take(600)) },
+                        confirmButton = { TextButton({ update = null; app.scope.launch { runCatching { app.updater.install(r) } } }) { Text("Download and install") } },
+                        dismissButton = { TextButton({ update = null }) { Text("Later") } },
+                    )
+                }
                 val route = nav.currentBackStackEntryAsState().value?.destination?.route
                 val openManga = { slug: String -> nav.navigate("manga/$slug") }
                 val read = { chapter: String, page: Int, cover: String -> startActivity(ReaderActivity.intent(this, chapter, page, cover)) }
@@ -57,6 +95,7 @@ class MainActivity : ComponentActivity() {
                             composable("browse") { BrowseScreen(app, openManga) }
                             composable("library") { LibraryScreen(app, openManga) }
                             composable("history") { HistoryScreen(app, openManga, read) }
+                            composable("downloads") { DownloadsScreen(app, read) }
                             composable("settings") { SettingsScreen(app) }
                             composable("manga/{slug}") { MangaScreen(app, it.arguments?.getString("slug").orEmpty(), read) }
                         }

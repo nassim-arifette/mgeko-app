@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mgeko.reader.App
+import app.mgeko.reader.data.Download
 import app.mgeko.reader.site.BrowseFilters
 import app.mgeko.reader.site.Catalogue
 import app.mgeko.reader.site.MangaCard
@@ -186,5 +187,39 @@ fun HistoryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
             }
         }
         if (entries.isEmpty()) item { Text("Chapters you read appear here.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+fun DownloadsScreen(app: App, onRead: (String, Int, String) -> Unit) {
+    val all by app.db.downloads().watch().collectAsState(emptyList())
+    val scope = rememberCoroutineScope()
+    val groups = remember(all) { all.groupBy { it.mangaSlug }.values.toList() }
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (all.any { it.state == Download.STATE_FAILED }) item {
+            Text("Retry failed downloads", color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { scope.launch { app.downloads.retry() } }.padding(16.dp))
+        }
+        for (g in groups) {
+            item(key = "h-" + g[0].mangaSlug) {
+                Text("${g[0].mangaTitle} · ${g.sumOf { it.bytes } / 1_048_576} MB", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 4.dp))
+            }
+            items(g, key = { it.chapterId }) { d ->
+                val done = d.state == Download.STATE_DONE
+                Row(Modifier.fillMaxWidth().clickable(enabled = done) { onRead(d.chapterId, 0, d.cover) }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text(d.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        when (d.state) {
+                            Download.STATE_DONE -> "${d.pageCount} pages"
+                            Download.STATE_FAILED -> d.error ?: "Failed"
+                            Download.STATE_RUNNING -> "${d.donePages}/${d.pageCount}"
+                            else -> "Queued"
+                        },
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    )
+                    Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 14.dp).clickable { scope.launch { app.downloads.remove(d.chapterId) } })
+                }
+            }
+        }
+        if (all.isEmpty()) item { Text("Chapters you save for offline reading appear here.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

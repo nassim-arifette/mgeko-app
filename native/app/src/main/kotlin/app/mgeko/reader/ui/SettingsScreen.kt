@@ -37,7 +37,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.Manifest
+import android.os.Build
 import app.mgeko.reader.App
+import app.mgeko.reader.BuildConfig
+import app.mgeko.reader.data.ChapterCheckWorker
 import app.mgeko.reader.data.Backup
 import app.mgeko.reader.data.Settings
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +131,30 @@ fun SettingsScreen(app: App) {
         Group("App")
         Choice("Theme", listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> set { it.copy(theme = v) } }
         Toggle("Hide mature series", s.safeMode) { v -> set { it.copy(safeMode = v) } }
+
+        val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            set { it.copy(notifyNewChapters = ok) }
+            ChapterCheckWorker.schedule(app, ok)
+            if (!ok) note = "Notifications are blocked for Mgeko in Android's settings."
+        }
+        Toggle("Notify new chapters", s.notifyNewChapters) { v ->
+            if (v && Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else { set { it.copy(notifyNewChapters = v) }; ChapterCheckWorker.schedule(app, v) }
+        }
+        Toggle("Check for updates at launch", s.autoUpdate) { v -> set { it.copy(autoUpdate = v) } }
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Version ${BuildConfig.VERSION_NAME}", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(enabled = !busy, onClick = {
+                run {
+                    val r = app.updater.check() ?: return@run "Mgeko is up to date."
+                    app.updater.install(r)
+                    "Update ${r.version} downloaded: confirm the installation."
+                }
+            }) { Text("Update") }
+        }
+
+        Group("Downloads")
+        Toggle("Wi-Fi only", s.wifiOnlyDownloads) { v -> set { it.copy(wifiOnlyDownloads = v) } }
 
         Group("Reader")
         Choice("Mode", listOf("vertical" to "Vertical", "paged-ltr" to "Pages →", "paged-rtl" to "Pages ←"), s.readerMode) { v -> set { it.copy(readerMode = v) } }
