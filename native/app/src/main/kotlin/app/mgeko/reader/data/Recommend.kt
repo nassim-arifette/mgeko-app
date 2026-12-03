@@ -88,6 +88,10 @@ object Scoring {
 class Recommender(private val db: Db, private val site: SiteApi, private val prefs: Prefs, private val aniList: AniListRecs? = null) {
     private var cached: Triple<String, Long, List<MangaCard>>? = null
 
+    /** The genres that weigh most in the last "For you" list, shown next to its title. */
+    @Volatile var why: List<String> = emptyList()
+        private set
+
     suspend fun forYou(limit: Int = 18): List<MangaCard> = coroutineScope {
         val library = db.library().all()
         val history = db.history().all()
@@ -107,6 +111,7 @@ class Recommender(private val db: Db, private val site: SiteApi, private val pre
             }
         }.awaitAll().filterNotNull()
         val profile = Scoring.taste(details.map { it.second })
+        why = profile.entries.filter { !Scoring.isFormat(it.key) }.sortedByDescending { it.value }.take(3).map { it.key.replaceFirstChar(Char::uppercase) }
         // What AniList readers recommend after the series that count most for the user.
         val readers = async {
             details.sortedByDescending { it.second.second }.take(MAX_SEEDS).map { (d, _) -> async { aniList?.of(d.slug, d.title, d.altTitle).orEmpty() } }

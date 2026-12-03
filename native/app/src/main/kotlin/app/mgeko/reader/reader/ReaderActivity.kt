@@ -371,7 +371,13 @@ class ReaderActivity : ComponentActivity() {
     private fun saveProgress() {
         val c = chapter ?: return
         val e = HistoryEntry(c.mangaSlug, c.mangaTitle, cover, c.id, c.name, position, c.pages.size, System.currentTimeMillis())
-        app.scope.launch { withContext(NonCancellable) { app.db.history().put(e) } }
+        app.scope.launch {
+            withContext(NonCancellable) {
+                // Opened without a cover (from Downloads, a notification): keep the one already known for the series.
+                val known = if (e.cover.isNotEmpty()) e.cover else app.db.history().get(e.slug)?.cover?.ifEmpty { null } ?: app.db.library().get(e.slug)?.cover.orEmpty()
+                app.db.history().put(e.copy(cover = known))
+            }
+        }
     }
 
     override fun onStop() {

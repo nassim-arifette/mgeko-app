@@ -166,7 +166,12 @@ fun HomeScreen(
                     }
                 }
                 if (forYou.isNotEmpty()) {
-                    item { Section("For you") }
+                    item {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Section("For you")
+                            Text(app.recommender.why.joinToString(" · "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 10.dp, end = 12.dp, bottom = 10.dp))
+                        }
+                    }
                     item { strip(forYou, false) }
                 }
                 item {
