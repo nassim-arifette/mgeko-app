@@ -1,5 +1,5 @@
-import { getText, post } from '../http';
-import { chapterIdFromHref, chapterLabel, imgSrc, numOrNull, parseHtml, txt } from './shared';
+import { getJSON, getText, post } from '../http';
+import { absCover, chapterIdFromHref, chapterLabel, imgSrc, numOrNull, parseHtml, txt, type MangaCard } from './shared';
 
 export interface Chapter {
   id: string;
@@ -32,6 +32,19 @@ export interface MangaDetail {
   /** Key of the series comment thread; the site uses its own slug here, often different from the URL slug. */
   commentSlug?: string;
   chapters: Chapter[];
+}
+
+export interface RecommendationResponse {
+  data?: { manga_name: string; manga_cover: string; manga_slug: string }[];
+}
+
+export function parseRecommendations(d: RecommendationResponse): MangaCard[] {
+  return (d.data ?? []).filter((m) => m.manga_slug).map((m) => ({ slug: m.manga_slug, title: m.manga_name, cover: absCover(m.manga_cover) }));
+}
+
+/** The site's "You'll also like" list; often empty. */
+export async function siteRecommendations(mangaId: number): Promise<MangaCard[]> {
+  return parseRecommendations(await getJSON<RecommendationResponse>(`/get/recommendation/?manga_id=${mangaId}`));
 }
 
 /** Parses a series page; `chaptersHtml` is the `/all-chapters/` page (falls back to the list embedded in the series page). */

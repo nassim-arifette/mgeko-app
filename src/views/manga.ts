@@ -2,12 +2,13 @@ import { trackingSheet } from './trackers';
 import { chapterTime, manga, rateManga, setRemoteBookmark, type MangaDetail, type Chapter } from '../api';
 import { currentSession } from '../account';
 import { back, type Ctx } from '../router';
+import { rememberGenres, rememberRating, similarTo } from '../recommend';
 import * as store from '../store';
 import * as dl from '../downloads';
 import { mountComments } from './comments';
 import { virtualList, type VirtualList } from './virtualList';
 import { markRead, pullViewed } from '../sync';
-import { shortAgo, confirmSheet, cover, errorBox, esc, icon, statusLabel, toast } from '../ui';
+import { shortAgo, card, confirmSheet, cover, errorBox, skeletonCards, esc, icon, statusLabel, toast } from '../ui';
 
 let sortAsc = false;
 /** Tab shown on the series page, kept across pull-to-refresh. */
@@ -24,6 +25,7 @@ export async function mangaView({ el, params }: Ctx) {
   try {
     d = await manga(slug);
     store.cacheDetail(d);
+    rememberGenres(d);
     store.updateFavoriteFromDetail(d);
     pullViewed(d);
   } catch (e) {
@@ -45,7 +47,7 @@ export async function mangaView({ el, params }: Ctx) {
     list.repaint();
   };
   update();
-  if (openTab.slug === d.slug && openTab.tab === 'comments') queueMicrotask(() => el.querySelector<HTMLElement>('#mtabs [data-tab=comments]')?.click());
+  if (openTab.slug === d.slug && openTab.tab !== 'chapters') queueMicrotask(() => el.querySelector<HTMLElement>(`#mtabs [data-tab=${openTab.tab}]`)?.click());
   const offStore = store.onStoreChange(update);
   const offDl = dl.onDownloadsChange(update);
 
@@ -59,8 +61,11 @@ export async function mangaView({ el, params }: Ctx) {
       openTab = { slug: d.slug, tab };
       // Series comments (about the whole series) are separate from each chapter's comments, shown under the chapter.
       const cm = el.querySelector<HTMLElement>('#tab-comments')!;
-      el.querySelector<HTMLElement>('#tab-chapters')!.hidden = tab === 'comments';
+      const sim = el.querySelector<HTMLElement>('#tab-similar')!;
+      el.querySelector<HTMLElement>('#tab-chapters')!.hidden = tab !== 'chapters';
       cm.hidden = tab !== 'comments';
+      sim.hidden = tab !== 'similar';
+      if (tab === 'similar' && !sim.children.length) void mountSimilar(sim, d);
       el.querySelectorAll<HTMLElement>('#mtabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
       if (tab === 'comments' && !cm.children.length) void mountComments(cm, d.commentSlug || d.slug);
       if (tab === 'chapters') {
@@ -121,6 +126,17 @@ async function syncRead(d: MangaDetail, ids: string[], read: boolean) {
   if (note) toast(note);
 }
 
+async function mountSimilar(box: HTMLElement, d: MangaDetail) {
+  box.innerHTML = `<div class="grid">${skeletonCards(6)}</div>`;
+  try {
+    const items = await similarTo(d);
+    box.innerHTML = items.length ? `<div class="grid">${items.map((x) => card(x)).join('')}</div>` : '<p class="muted pad">No similar series found.</p>';
+  } catch (e) {
+    box.innerHTML = errorBox(e);
+    box.querySelector('[data-action=retry]')?.addEventListener('click', () => mountSimilar(box, d));
+  }
+}
+
 function rateMenu(d: MangaDetail) {
   if (!currentSession().loggedIn) return toast('Sign in to rate this series.');
   if (!d.id) return toast('Rating is unavailable for this series.');
@@ -132,6 +148,7 @@ function rateMenu(d: MangaDetail) {
       async () => {
         try {
           await rateManga(d.id!, n);
+          rememberRating(d.slug, n);
           toast(`Rated ${n}/5`);
         } catch (e) {
           toast(e instanceof Error ? e.message : String(e));
@@ -276,8 +293,9 @@ function render(el: HTMLElement, d: MangaDetail) {
     </div>
     ${d.genres.length ? `<div class="chips-row">${d.genres.map((g) => `<a class="chip" href="#/browse?include_genres=${encodeURIComponent(g)}&sort=popular_all_time">${esc(g)}</a>`).join('')}</div>` : ''}
     ${d.summary ? `<div class="summary"><p>${esc(d.summary)}</p><button class="link" id="more-sum"></button></div>` : ''}
-    <div class="seg wide" id="mtabs"><button data-tab="chapters" class="on">Chapters</button><button data-tab="comments">Series comments</button></div>
+    <div class="seg wide" id="mtabs"><button data-tab="chapters" class="on">Chapters</button><button data-tab="comments">Comments</button><button data-tab="similar">Similar</button></div>
     <div id="tab-comments" hidden></div>
+    <div id="tab-similar" hidden></div>
     <div id="tab-chapters">
     <div class="section-head chapters-head">
       <h2>${d.chapters.length} chapter${d.chapters.length !== 1 ? 's' : ''}</h2>

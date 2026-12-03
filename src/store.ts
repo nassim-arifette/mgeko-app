@@ -43,6 +43,7 @@ export interface Settings {
   notifyNewChapters: boolean;
   /** Check GitHub releases at launch and offer to install new versions. */
   autoUpdate: boolean;
+  theme: 'system' | 'light' | 'dark';
 }
 
 /** Read/unread changes waiting to be sent to the account: slug -> chapter id -> read. */
@@ -479,6 +480,7 @@ const DEFAULT_SETTINGS: Settings = {
   downloadDir: 'app',
   notifyNewChapters: false,
   autoUpdate: true,
+  theme: 'system',
 };
 
 /** Readable before `hydrate()`. */

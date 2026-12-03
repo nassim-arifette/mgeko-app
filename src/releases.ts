@@ -2,6 +2,7 @@ import { latestReleases, manga } from './api';
 import { logError } from './log';
 import { LS, lsGet, lsSet } from './storage';
 import { flushPending, pullViewed, syncBookmarks } from './sync';
+import { rememberGenres } from './recommend';
 import * as store from './store';
 
 /** One entry of the site's latest-releases feed (newest first, each page holds about 50). */
@@ -103,6 +104,7 @@ async function run(): Promise<RefreshResult> {
       try {
         const d = await manga(slug, true);
         store.cacheDetail(d);
+        rememberGenres(d);
         store.updateFavoriteFromDetail(d);
         pullViewed(d);
         reloaded++;

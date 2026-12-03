@@ -2,6 +2,7 @@ import { changeCommentName, login, logout, profile, signup, updateAccount, uploa
 import { currentSession, refreshSession, setSession } from '../account';
 import { clearSiteCookies } from '../http';
 import { back, type Ctx } from '../router';
+import { applyTheme } from '../theme';
 import * as store from '../store';
 import { confirmSheet, esc, icon, toast } from '../ui';
 import { android, ios } from '../http';
@@ -110,6 +111,11 @@ export function accountView({ el }: Ctx) {
 
       <h2 class="panel-title">App</h2>
       <section class="panel list">
+        ${select('theme', 'Theme', st.theme, [
+          ['system', 'System'],
+          ['light', 'Light'],
+          ['dark', 'Dark'],
+        ])}
         <button class="list-item" id="checkUpdate"><span><b>Check for updates</b><small id="updState">Version ${__APP_VERSION__}</small></span>${icon('chevronRight')}</button>
         ${
           android
@@ -164,6 +170,7 @@ export function accountView({ el }: Ctx) {
     }
     if (t.dataset.setting) store.updateSettings({ [t.dataset.setting]: t.checked });
     if (t.dataset.select) store.updateSettings({ [t.dataset.select]: t.value });
+    if (t.dataset.select === 'theme') applyTheme();
     if (t.id === 'autoUpdate') store.updateSettings({ autoUpdate: t.checked });
     if (t.id === 'notify') {
       const ok = await setChapterNotifications(t.checked).catch(() => false);

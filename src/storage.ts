@@ -11,6 +11,8 @@ export const LS = {
   log: 'mg.log',
   feedChecked: 'mg.feedChecked',
   trackers: 'mg.trackers',
+  genres: 'mg.genres',
+  ratings: 'mg.ratings',
 } as const;
 
 /**

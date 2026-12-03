@@ -1,3 +1,4 @@
+import { syncStatusBar } from './theme';
 import { expire } from './http';
 import { logError } from './log';
 import { icon } from './ui';
@@ -70,6 +71,7 @@ async function render() {
     const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
     currentRoute = r;
     document.body.classList.toggle('immersive', !!r.immersive);
+    syncStatusBar();
     renderTabs(r.tab);
     const app = document.getElementById('app')!;
     const el = document.createElement('main');

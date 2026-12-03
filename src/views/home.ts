@@ -1,6 +1,7 @@
 import { browse, mostViewed, type MangaCard } from '../api';
 import type { Ctx } from '../router';
-import { history, settings } from '../store';
+import { history, library, settings } from '../store';
+import { forYou, topTastes } from '../recommend';
 import { currentSession } from '../account';
 import { card, cover, errorBox, esc, icon, skeletonCards } from '../ui';
 import { unreadNotifications } from './notifications';
@@ -44,6 +45,11 @@ export function homeView({ el }: Ctx) {
     </section>`
         : ''
     }
+
+    <section class="section" id="foryou-sec" hidden>
+      <div class="section-head"><h2>For you</h2><small class="muted" id="foryou-why"></small></div>
+      <div class="hscroll" id="foryou">${skeletonCards(6)}</div>
+    </section>
 
     <section class="section">
       <div class="section-head"><h2>Trending</h2>
@@ -95,6 +101,16 @@ export function homeView({ el }: Ctx) {
   });
 
   void loadTrending();
+  if (Object.keys(library()).length || hist.length) {
+    const sec = el.querySelector<HTMLElement>('#foryou-sec')!;
+    sec.hidden = false;
+    void fill('foryou', async () => {
+      const items = await forYou();
+      sec.hidden = !items.length;
+      el.querySelector('#foryou-why')!.textContent = topTastes().join(' · ');
+      return items;
+    });
+  }
   void fill('fresh', () => browse({ sort: 'recently_added', safe_mode: safe }).then((p) => p.items.slice(0, 15)));
   void fill('top', () => browse({ sort: 'rating', safe_mode: safe }).then((p) => p.items.slice(0, 15)));
   void fill('latest', () => browse({ sort: 'latest', safe_mode: safe }).then((p) => p.items.slice(0, 18)));

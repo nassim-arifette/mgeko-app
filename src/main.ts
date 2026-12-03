@@ -2,7 +2,7 @@ import { handleAuthUrl, startTrackerSync } from './trackers';
 import { trackersView } from './views/trackers';
 import './style.css';
 import { App } from '@capacitor/app';
-import { StatusBar, Style } from '@capacitor/status-bar';
+import { applyTheme } from './theme';
 import { android, initHttpCache, native } from './http';
 import { logError } from './log';
 import { toast } from './ui';
@@ -36,9 +36,8 @@ route('/downloads', downloadsView, { tab: 'downloads' });
 route('/account', accountView);
 route('/trackers', trackersView);
 
+applyTheme();
 if (native) {
-  StatusBar.setStyle({ style: Style.Dark }).catch((e) => logError('statusBar', e));
-  if (android) StatusBar.setBackgroundColor({ color: '#0d0e12' }).catch((e) => logError('statusBar', e));
   if (android)
     App.addListener('backButton', () => {
       const sheet = document.querySelector('.sheet-backdrop');

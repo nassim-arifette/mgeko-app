@@ -36,6 +36,7 @@ Differences from Android: no in-app updater (iOS does not allow installing a rel
 | Comments                           | `GET /cmt/get/comments/` · `POST /cmt/new/comment/` · `/cmt/new/reply/` · `/cmt/edit/comment/` · `/cmt/delete/comment/` · `/cmt/add/comment/like/` · `/cmt/add/comment/dislike/` |
 | Reactions / rating                 | `GET\|POST /cmt/chapters/{n}/reactions/` · `POST /put/manga/ratings/`                                                                                                            |
 | Notifications                      | `GET /cmt/get/notifications/` · `POST /cmt/notifications/read/` · `/read/all/` · `/delete/`                                                                                      |
+| Recommendations                    | `GET /get/recommendation/?manga_id=` (site picks) · one `browse-comics/data` query per genre, ranked in the app                                                                  |
 | Latest releases (background check) | `GET /jumbo/manga/?results=N&filter=All`                                                                                                                                         |
 
 On Android, requests go through `CapacitorHttp` (no CORS, shared cookies). In a browser (`npm run dev`) they go through the Vite proxy (`/mg`, `/img5`, `/imgcdn`).
