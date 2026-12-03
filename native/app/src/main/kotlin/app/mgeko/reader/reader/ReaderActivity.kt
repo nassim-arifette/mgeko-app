@@ -47,6 +47,7 @@ class ReaderActivity : ComponentActivity() {
     private lateinit var bars: View
     private lateinit var title: TextView
     private lateinit var counter: TextView
+    private lateinit var slider: android.widget.SeekBar
     private lateinit var prev: TextView
     private lateinit var next: TextView
     private var content: View? = null
@@ -98,6 +99,18 @@ class ReaderActivity : ComponentActivity() {
             addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(mode)
         }
+        slider = android.widget.SeekBar(this).apply {
+            val pink = android.content.res.ColorStateList.valueOf(0xFFFF4D8D.toInt())
+            progressTintList = pink
+            thumbTintList = pink
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                    if (fromUser) jump(p)
+                }
+                override fun onStartTrackingTouch(bar: android.widget.SeekBar) {}
+                override fun onStopTrackingTouch(bar: android.widget.SeekBar) {}
+            })
+        }
         val nav = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(prev)
@@ -116,6 +129,7 @@ class ReaderActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xCC000000.toInt())
             addView(social)
+            addView(slider)
             addView(nav)
         }
         bars = FrameLayout(this).apply {
@@ -256,9 +270,20 @@ class ReaderActivity : ComponentActivity() {
         moved(position, adapter)
     }
 
+    /** Goes to a page chosen on the slider. */
+    private fun jump(p: Int) {
+        when (val v = content) {
+            is ViewPager2 -> v.setCurrentItem(p, false)
+            is ZoomFrame -> ((v.getChildAt(0) as RecyclerView).layoutManager as LinearLayoutManager).scrollToPositionWithOffset(p, 0)
+            else -> {}
+        }
+    }
+
     private fun moved(p: Int, adapter: PageAdapter) {
         position = p
         val c = chapter ?: return
+        slider.max = c.pages.size - 1
+        if (slider.progress != p) slider.progress = p
         counter.text = "${p + 1} / ${c.pages.size}"
         adapter.preload(p)
         if (p >= c.pages.size - 2 && finished != c.id) {

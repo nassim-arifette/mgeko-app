@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.PaddingValues
@@ -131,10 +132,18 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                     }
                 }
             }
+            var oldestFirst by rememberSaveable { mutableStateOf(false) }
             val chapters: LazyListScope.() -> Unit = {
-                item { Text("${d.chapters.size} chapters", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp)) }
+                item {
+                    Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("${d.chapters.size} chapters", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        val unread = d.chapters.filter { it.id !in readIds && it.id !in saved }
+                        if (unread.isNotEmpty()) androidx.compose.material3.TextButton({ scope.launch { app.downloads.enqueue(d, unread.map { it.id }) } }) { Text("Save unread (${unread.size})") }
+                        androidx.compose.material3.TextButton({ oldestFirst = !oldestFirst }) { Text(if (oldestFirst) "Oldest first" else "Newest first") }
+                    }
+                }
                 // Lazy: only the visible rows of a 900-chapter series are composed.
-                items(d.chapters, key = { it.id }) { c ->
+                items(if (oldestFirst) d.chapters.asReversed() else d.chapters, key = { it.id }) { c ->
                     val seen = c.id in readIds
                     Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { scope.launch { app.repo.setRead(d, listOf(c.id), !seen) } }) { onRead(c.id, 0, d.cover) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
                         Text(c.name, Modifier.weight(1f), color = if (seen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -1,5 +1,8 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,10 +62,11 @@ fun HomeScreen(app: App, onManga: (String) -> Unit) {
     var state by remember { mutableStateOf<Load<Home>>(Load.Busy) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(attempt) {
+    var period by rememberSaveable { mutableStateOf("1w") }
+    LaunchedEffect(attempt, period) {
         state = try {
             coroutineScope {
-                val popular = async { app.site.mostViewed("1w") }
+                val popular = async { app.site.mostViewed(period) }
                 val latest = async { app.site.browse(BrowseFilters(safeMode = app.prefs.settings.value.safeMode)).items }
                 Load.Ok(Home(popular.await(), latest.await()))
             }
@@ -76,7 +80,14 @@ fun HomeScreen(app: App, onManga: (String) -> Unit) {
     LoadBox(state, { state = Load.Busy; attempt++ }) { home ->
         PullToRefreshBox(refreshing, { refreshing = true; app.http.expire(); attempt++ }) {
             LazyColumn(Modifier.fillMaxSize()) {
-                item { Section("Popular this week") }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Section("Popular") }
+                        for ((id, label) in listOf("1d" to "Today", "1w" to "Week", "1m" to "Month")) {
+                            FilterChip(period == id, { period = id }, { Text(label) }, Modifier.padding(top = 10.dp, end = 8.dp))
+                        }
+                    }
+                }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(home.popular, key = { it.slug }) { m -> Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, m.latest) { onManga(m.slug) } } }
@@ -199,13 +210,23 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val readIds = remember(read) { read.mapTo(HashSet()) { it.chapterId } }
-    val shown = remember(entries, query, readIds) {
-        entries.filter { it.title.contains(query.trim(), ignoreCase = true) }
-            .sortedWith(compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestOrder ?: 0L })
+    var sort by rememberSaveable { mutableStateOf("unread") }
+    val shown = remember(entries, query, readIds, sort) {
+        entries.filter { it.title.contains(query.trim(), ignoreCase = true) }.sortedWith(
+            when (sort) {
+                "az" -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                "added" -> compareByDescending { it.addedAt }
+                "updated" -> compareByDescending { it.latestOrder ?: 0L }
+                else -> compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestOrder ?: 0L }
+            },
+        )
     }
     PullToRefreshBox(refreshing, { refreshing = true; scope.launch { runCatching { app.repo.refreshLibrary() }; refreshing = false } }) {
         Column(Modifier.fillMaxSize()) {
             OutlinedTextField(query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+            if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("unread" to "Unread first", "updated" to "Updated", "added" to "Added", "az" to "A–Z")) { (id, label) -> FilterChip(sort == id, { sort = id }, { Text(label) }) }
+            }
             MangaGrid {
                 items(shown, key = { it.slug }) { e ->
                     val sub = listOfNotNull(e.latestChapter, e.latestAt?.let(::timeAgo)).joinToString(" · ")
@@ -222,14 +243,27 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit) {
 @Composable
 fun HistoryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, String) -> Unit) {
     val entries by app.db.history().watch().collectAsState(emptyList())
+    val scope = rememberCoroutineScope()
+    var clearing by remember { mutableStateOf(false) }
+    if (clearing) AlertDialog(
+        onDismissRequest = { clearing = false },
+        title = { Text("Clear the history?") },
+        text = { Text("Chapters stay marked as read.") },
+        confirmButton = { TextButton({ clearing = false; scope.launch { app.db.history().clear() } }) { Text("Clear") } },
+        dismissButton = { TextButton({ clearing = false }) { Text("Cancel") } },
+    )
     LazyColumn(Modifier.fillMaxSize()) {
+        if (entries.isNotEmpty()) item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) { TextButton({ clearing = true }) { Text("Clear history") } }
+        }
         items(entries, key = { it.slug }) { e ->
             Row(Modifier.fillMaxWidth().clickable { onRead(e.chapterId, e.page, e.cover) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(e.cover, Modifier.width(56.dp).clickable { onManga(e.slug) })
-                Column(Modifier.padding(start = 12.dp)) {
+                Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                     Text("${e.chapterName} · page ${e.page + 1}/${e.pageCount} · ${timeAgo(e.updatedAt)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                TextButton({ scope.launch { app.db.history().remove(e.slug) } }) { Text("Remove") }
             }
         }
         if (entries.isEmpty()) item { Text("Chapters you read appear here.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
