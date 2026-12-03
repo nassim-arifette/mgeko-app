@@ -67,9 +67,9 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
     var rating by remember { mutableStateOf(false) }
     var similar by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
     val detail = (state as? Load.Ok)?.value
-    LaunchedEffect(detail?.id) {
-        val id = detail?.id ?: return@LaunchedEffect
-        similar = runCatching { app.site.siteRecommendations(id) }.getOrDefault(emptyList()).filter { it.slug != slug }
+    LaunchedEffect(detail?.slug) {
+        val d = detail ?: return@LaunchedEffect
+        similar = runCatching { app.recommender.similar(d) }.getOrDefault(emptyList())
     }
     if (rating && detail?.id != null) AlertDialog(
         onDismissRequest = { rating = false },

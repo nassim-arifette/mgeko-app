@@ -2,6 +2,7 @@ package app.mgeko.reader.data
 
 import app.mgeko.reader.site.BrowseFilters
 import app.mgeko.reader.site.MangaCard
+import app.mgeko.reader.site.MangaDetail
 import app.mgeko.reader.site.SiteApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -122,6 +123,33 @@ class Recommender(private val db: Db, private val site: SiteApi, private val pre
             c.card to Scoring.score(Scoring.match(c.features, profile, totals), Scoring.weightedRating(c.card.rating, null, views), views)
         }.filter { it.second > 0 }.sortedWith(compareByDescending<Pair<MangaCard, Double>> { it.second }.thenBy { it.first.slug }).take(limit).map { it.first }
         cached = Triple(stamp, System.currentTimeMillis(), list)
+        list
+    }
+
+    private val similarCache = HashMap<String, Pair<Long, List<MangaCard>>>()
+
+    /** "Similar": the site's own picks first, then series sharing the most genres and tags, ranked by readers' ratings. */
+    suspend fun similar(d: MangaDetail, limit: Int = 14): List<MangaCard> = coroutineScope {
+        val safe = prefs.settings.value.safeMode
+        val key = d.slug + safe
+        similarCache[key]?.let { (at, list) -> if (System.currentTimeMillis() - at < TTL) return@coroutineScope list }
+        val picks = async { d.id?.let { id -> runCatching { site.siteRecommendations(id) }.getOrNull() }.orEmpty() }
+        val profile = Scoring.features(d.genres).associateWith { 1.0 }
+        val totals = HashMap<String, Int>()
+        val pool = LinkedHashMap<String, Pair<MangaCard, HashSet<String>>>()
+        Scoring.queries(profile, totals, MAX_QUERIES)
+            .flatMap { f -> listOf("popular_monthly", "rating").map { sort -> async { f to runCatching { site.browse(BrowseFilters(sort = sort, includeGenres = listOf(f), safeMode = safe)) }.getOrNull() } } }
+            .awaitAll().forEach { (f, page) ->
+                page ?: return@forEach
+                totals[f] = page.total
+                for (m in page.items) pool.getOrPut(m.slug) { m to HashSet() }.second += f
+            }
+        val ranked = pool.values.map { (card, features) ->
+            val views = Scoring.views(card.views)
+            card to Scoring.score(Scoring.match(features, profile, totals), Scoring.weightedRating(card.rating, null, views), views)
+        }.filter { it.second > 0 }.sortedWith(compareByDescending<Pair<MangaCard, Double>> { it.second }.thenBy { it.first.slug }).map { it.first }
+        val list = (picks.await() + ranked).filter { it.slug != d.slug }.distinctBy { it.slug }.take(limit)
+        if (list.isNotEmpty()) similarCache[key] = System.currentTimeMillis() to list
         list
     }
 
