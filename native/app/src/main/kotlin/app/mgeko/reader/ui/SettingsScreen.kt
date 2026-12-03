@@ -88,6 +88,14 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         }
     }
     val backup = remember { Backup(app.db, app.prefs) }
+    val listSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { uri ->
+        if (uri != null) run {
+            withContext(Dispatchers.IO) { app.contentResolver.openOutputStream(uri)!!.use { it.write(app.trackers.lastXml.toByteArray()) } }
+            "List file saved."
+        }
+    }
+    var trackNote by rememberSaveable { mutableStateOf("") }
+    var unmatched by rememberSaveable { mutableStateOf("") }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) run {
             val text = backup.export()
@@ -174,6 +182,29 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(enabled = !busy, onClick = { exporter.launch("mgeko-backup.json") }) { Text("Export") }
             OutlinedButton(enabled = !busy, onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import") }
+        }
+
+        Group("Tracking")
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("A list file for MyAnimeList, AniList or Kitsu with the last chapter read of each bookmarked series.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled = !busy, onClick = {
+                run {
+                    val r = try {
+                        app.trackers.exportList { done, total -> trackNote = "Matching series $done / $total" }
+                    } catch (e: java.io.IOException) {
+                        trackNote = e.message ?: "Could not reach AniList."
+                        return@run ""
+                    }
+                    unmatched = r.missing.joinToString(", ")
+                    trackNote = if (r.exported == 0) "No read series could be matched." else {
+                        listSaver.launch("mgeko-list.xml")
+                        "${r.exported} series in the file" + if (r.missing.isEmpty()) "." else ", ${r.missing.size} not found."
+                    }
+                    ""
+                }
+            }) { Text("Export a list file") }
+            if (trackNote.isNotEmpty()) Text(trackNote, style = MaterialTheme.typography.bodySmall)
+            if (unmatched.isNotEmpty()) Text("Not found: $unmatched", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
