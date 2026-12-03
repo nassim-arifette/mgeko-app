@@ -1,5 +1,7 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -164,11 +166,27 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             var mail by remember(p) { mutableStateOf(p.email) }
             var display by remember(p) { mutableStateOf(p.commentName ?: "") }
             var newPass by remember(p) { mutableStateOf("") }
+            var picture by remember(p) { mutableStateOf(p.avatar) }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val pickPicture = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+                if (uri != null) run {
+                    val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
+                        ?: throw java.io.IOException("Could not read the picture.")
+                    picture = app.site.uploadAvatar(bytes, context.contentResolver.getType(uri) ?: "image/jpeg")
+                    "Picture changed."
+                }
+            }
             AlertDialog(
                 onDismissRequest = { profile = null },
                 title = { Text("Profile") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (p.commentName != null) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (picture.isNotEmpty()) coil3.compose.AsyncImage(picture, null, Modifier.size(56.dp).clip(androidx.compose.foundation.shape.CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            OutlinedButton(enabled = !busy, onClick = {
+                                pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }) { Text("Change picture") }
+                        } else Text("The name and picture shown on comments can be set after your first comment.", style = MaterialTheme.typography.bodySmall)
                         if (p.commentName != null) OutlinedTextField(display, { display = it }, label = { Text("Name shown on comments") }, singleLine = true)
                         OutlinedTextField(mail, { mail = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                         OutlinedTextField(newPass, { newPass = it }, label = { Text("New password (optional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))

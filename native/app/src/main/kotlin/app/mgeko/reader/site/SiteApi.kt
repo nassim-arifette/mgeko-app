@@ -1,5 +1,6 @@
 package app.mgeko.reader.site
 
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
@@ -121,6 +122,19 @@ class SiteApi(private val http: Http) {
         val (status, text) = http.postForm("/cmt/change/commentor/name/", mapOf("commentor_name" to name))
         val d = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(text) as JsonObject }.getOrNull() ?: throw java.io.IOException("Server error ($status)")
         d["error"]?.jsonPrimitive?.content?.let { throw java.io.IOException(it) }
+    }
+
+    /** Uploads a new picture for comments; returns its address. */
+    suspend fun uploadAvatar(bytes: ByteArray, mime: String): String {
+        val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("avatar", "avatar." + mime.substringAfter('/', "jpg"), okhttp3.RequestBody.create(mime.toMediaTypeOrNull(), bytes)).build()
+        val (status, text) = http.postBody("/cmt/upload/commentor/avatar/", body, "$SITE/portal/settings/")
+        val d = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(text) as JsonObject }.getOrNull() ?: throw java.io.IOException("Server error ($status)")
+        val url = d["url"]?.jsonPrimitive?.content
+        if (d["uploaded"]?.jsonPrimitive?.content != "1" || url.isNullOrEmpty()) {
+            throw java.io.IOException(d["error"]?.jsonPrimitive?.content ?: d["message"]?.jsonPrimitive?.content ?: "The picture was refused.")
+        }
+        return avatarUrl(url)
     }
 
     suspend fun logout() {
