@@ -184,7 +184,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit) {
     val readIds = remember(read) { read.mapTo(HashSet()) { it.chapterId } }
     val shown = remember(entries, query, readIds) {
         entries.filter { it.title.contains(query.trim(), ignoreCase = true) }
-            .sortedWith(compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestOrder ?: 0 })
+            .sortedWith(compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestOrder ?: 0L })
     }
     PullToRefreshBox(refreshing, { refreshing = true; scope.launch { runCatching { app.repo.refreshLibrary() }; refreshing = false } }) {
         Column(Modifier.fillMaxSize()) {

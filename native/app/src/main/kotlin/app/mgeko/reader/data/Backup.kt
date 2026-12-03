@@ -22,7 +22,8 @@ class Backup(private val db: Db, private val prefs: Prefs) {
         BackupFile(
             version = 1,
             library = db.library().all().associateBy { it.slug },
-            history = db.history().all().associateBy { it.slug },
+            // The file counts pages from 1, as the previous app did; the database counts from 0.
+            history = db.history().all().associateBy({ it.slug }, { it.copy(page = it.page + 1) }),
             read = db.read().all().groupBy({ it.slug }, { it.chapterId }),
             settings = prefs.settings.value,
             pendingViewed = db.read().pending().groupBy { it.slug }.mapValues { (_, v) -> v.associate { it.chapterId to it.read } },
@@ -36,7 +37,7 @@ class Backup(private val db: Db, private val prefs: Prefs) {
         // Markers still waiting on this device win over the backup's.
         val waiting = db.read().pending()
         db.library().putAll(b.library.values.toList())
-        db.history().putAll(b.history.values.toList())
+        db.history().putAll(b.history.values.map { it.copy(page = (it.page - 1).coerceAtLeast(0)) })
         db.read().add(b.read.flatMap { (slug, ids) -> ids.map { ReadChapter(slug, it) } })
         db.read().putPending(b.pendingViewed.flatMap { (slug, m) -> m.map { (id, read) -> PendingViewed(slug, id, read) } })
         db.read().putPending(waiting)
