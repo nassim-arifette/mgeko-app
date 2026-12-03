@@ -44,7 +44,9 @@ function mountReactions(rbar: HTMLElement, num: number) {
       b.querySelector('b')!.textContent = String(s.counts[b.dataset.react!] ?? 0);
     }
   };
-  reactions(num).then(paint).catch(() => rbar.remove());
+  reactions(num)
+    .then(paint)
+    .catch(() => rbar.remove());
   rbar.addEventListener('click', async (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-react]');
     if (!b || !state) return;

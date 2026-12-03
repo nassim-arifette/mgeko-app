@@ -29,7 +29,9 @@ export async function notificationsView({ el }: Ctx) {
   el.querySelector('#back')!.addEventListener('click', () => back());
   if (!currentSession().loggedIn) {
     more.innerHTML = '';
-    list.outerHTML = emptyBox('bell', 'Sign in to see notifications', 'Replies and likes on your mgeko comments show up here.') + `<div class="center"><a class="btn" href="#/account">${icon('user')} Sign in</a></div>`;
+    list.outerHTML =
+      emptyBox('bell', 'Sign in to see notifications', 'Replies and likes on your mgeko comments show up here.') +
+      `<div class="center"><a class="btn" href="#/account">${icon('user')} Sign in</a></div>`;
     return;
   }
   let page = 0;

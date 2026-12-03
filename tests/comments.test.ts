@@ -5,8 +5,16 @@ vi.mock('../src/http', () => ({ SITE: 'https://www.mgeko.cc', getJSON: vi.fn(), 
 
 import { getJSON } from '../src/http';
 import {
-  comments, parseComments, parseNotifications, parseReplies, reactionAfter, sanitizeHtml, toComment,
-  type Comment, type CommentsResponse, type RawComment,
+  comments,
+  parseComments,
+  parseNotifications,
+  parseReplies,
+  reactionAfter,
+  sanitizeHtml,
+  toComment,
+  type Comment,
+  type CommentsResponse,
+  type RawComment,
 } from '../src/api/comments';
 
 const raw = fixtureJSON<CommentsResponse>('comments.json');
@@ -76,8 +84,23 @@ describe('toComment', () => {
 
   it('fills the defaults', () => {
     expect(toComment(base)).toEqual({
-      id: 1, author: 'Anonymous', html: '<p>hi</p>', truncated: false, thumb: '', added: '', likes: 0, dislikes: 0, spoiler: false,
-      canDelete: false, canEdit: false, role: '', replyTo: null, location: '', replyCount: 0, nextReplyPage: null, replies: [],
+      id: 1,
+      author: 'Anonymous',
+      html: '<p>hi</p>',
+      truncated: false,
+      thumb: '',
+      added: '',
+      likes: 0,
+      dislikes: 0,
+      spoiler: false,
+      canDelete: false,
+      canEdit: false,
+      role: '',
+      replyTo: null,
+      location: '',
+      replyCount: 0,
+      nextReplyPage: null,
+      replies: [],
     });
   });
 

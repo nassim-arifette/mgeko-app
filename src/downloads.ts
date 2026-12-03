@@ -99,12 +99,8 @@ export async function pageUrls(c: DownloadedChapter): Promise<string[]> {
     const base = (await Filesystem.getUri({ path: c.dir, directory: Directory.Documents })).uri;
     return Array.from({ length: c.pageCount }, (_, i) => Capacitor.convertFileSrc(`${base}/${String(i).padStart(4, '0')}.img`));
   }
-  const blobs = await tx(['pages'], 'readonly', (t) =>
-    t.objectStore('pages').getAll(IDBKeyRange.bound(`${c.id}#`, `${c.id}#\uffff`)) as IDBRequest<Blob[]>,
-  );
-  const keys = await tx(['pages'], 'readonly', (t) =>
-    t.objectStore('pages').getAllKeys(IDBKeyRange.bound(`${c.id}#`, `${c.id}#\uffff`)) as IDBRequest<string[]>,
-  );
+  const blobs = await tx(['pages'], 'readonly', (t) => t.objectStore('pages').getAll(IDBKeyRange.bound(`${c.id}#`, `${c.id}#\uffff`)) as IDBRequest<Blob[]>);
+  const keys = await tx(['pages'], 'readonly', (t) => t.objectStore('pages').getAllKeys(IDBKeyRange.bound(`${c.id}#`, `${c.id}#\uffff`)) as IDBRequest<string[]>);
   return keys
     .map((k, i) => ({ n: Number(k.split('#')[1]), b: blobs[i] }))
     .sort((a, b) => a.n - b.n)

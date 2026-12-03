@@ -81,7 +81,7 @@ export async function browseView({ el, query }: Ctx) {
   input.addEventListener('blur', () => setTimeout(() => (recent.hidden = true), 150));
   recent.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest('#clr')) return clearRecentSearches(), showRecent();
+    if (t.closest('#clr')) return (clearRecentSearches(), showRecent());
     const q = t.closest<HTMLElement>('[data-q]')?.dataset.q;
     if (q) go({ ...f, q, sort: f.sort === 'latest' ? 'popular_all_time' : f.sort });
   });
@@ -186,7 +186,7 @@ function openSheet(f: BrowseFilters, go: (f: BrowseFilters) => void, sortOnly = 
     const set = t.closest<HTMLElement>('[data-set]');
     if (set) {
       (st as Record<string, unknown>)[set.dataset.set!] = set.dataset.v;
-      if (sortOnly) return close(), go(st);
+      if (sortOnly) return (close(), go(st));
       return draw();
     }
     const g = t.closest<HTMLElement>('[data-g]')?.dataset.g;

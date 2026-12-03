@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/http', () => ({
-  SITE: 'https://www.mgeko.cc', getDoc: vi.fn(), getJSON: vi.fn(), getText: vi.fn(), post: vi.fn(), upload: vi.fn(), invalidate: vi.fn(),
+  SITE: 'https://www.mgeko.cc',
+  getDoc: vi.fn(),
+  getJSON: vi.fn(),
+  getText: vi.fn(),
+  post: vi.fn(),
+  upload: vi.fn(),
+  invalidate: vi.fn(),
 }));
 
 import { getJSON, getText } from '../src/http';
@@ -11,8 +17,10 @@ import { parseBookmarksPage, parseProfile, remoteBookmarks, session } from '../s
 const LOGIN_PAGE = '<form><input name="user"><input name="pass" type="password"></form>';
 const bookmarkPage = (slugs: string[], pages: number) => `
   <ul id="_libnovels">${slugs
-    .map((s) => `<li class="novel-item"><a href="/manga/${s}/" title="Title ${s}"><img src="/static/placeholder.png" data-src="/media/manga_covers/${s}.jpg"></a>
-      <a href="/manga/${s}/">Continue</a></li>`)
+    .map(
+      (s) => `<li class="novel-item"><a href="/manga/${s}/" title="Title ${s}"><img src="/static/placeholder.png" data-src="/media/manga_covers/${s}.jpg"></a>
+      <a href="/manga/${s}/">Continue</a></li>`,
+    )
     .join('')}</ul>
   <a href="/manga/not-a-bookmark/" title="Recommended">Recommended</a>
   <ul class="pagination">${Array.from({ length: pages }, (_, i) => `<li><a href="?page=${i + 1}">${i + 1}</a></li>`).join('')}</ul>`;
@@ -35,7 +43,9 @@ describe('parseBookmarksPage', () => {
 
 describe('remoteBookmarks', () => {
   it('walks every page', async () => {
-    vi.mocked(getText).mockReset().mockImplementation(async (path) => bookmarkPage(path.endsWith('page=1') ? ['a', 'b'] : ['b', 'c'], 2));
+    vi.mocked(getText)
+      .mockReset()
+      .mockImplementation(async (path) => bookmarkPage(path.endsWith('page=1') ? ['a', 'b'] : ['b', 'c'], 2));
     expect((await remoteBookmarks()).map((m) => m.slug)).toEqual(['a', 'b', 'c']);
     expect(vi.mocked(getText).mock.calls.map((c) => c[0])).toEqual(['/portal/bookmark/?page=1', '/portal/bookmark/?page=2']);
   });

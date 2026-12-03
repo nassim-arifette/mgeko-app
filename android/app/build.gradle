@@ -1,32 +1,60 @@
 apply plugin: 'com.android.application'
 
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+// The app version lives in package.json only: "1.8.1" gives versionName "1.8.1" and versionCode 10801.
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version as String
+def versionMatch = appVersion =~ /^(\d+)\.(\d+)\.(\d+)/
+if (!versionMatch.find()) {
+    throw new GradleException("package.json version '${appVersion}' is not MAJOR.MINOR.PATCH")
+}
+def (appMajor, appMinor, appPatch) = (1..3).collect { versionMatch.group(it) as int }
+if (appMinor > 99 || appPatch > 99) {
+    throw new GradleException("package.json version '${appVersion}': minor and patch must stay below 100")
+}
+def appVersionCode = appMajor * 10000 + appMinor * 100 + appPatch
+
+// Release signing comes from the environment; without it the release build is signed with the debug key.
+def keystoreFile = System.getenv('MGEKO_KEYSTORE_FILE')
+def hasReleaseKeystore = keystoreFile != null && !keystoreFile.isEmpty()
+
 android {
-    namespace "app.mgeko.reader"
-    compileSdk rootProject.ext.compileSdkVersion
+    namespace = "app.mgeko.reader"
+    compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "app.mgeko.reader"
         minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "1.8.1"
+        versionCode appVersionCode
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
-            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                storeFile file(keystoreFile)
+                storePassword System.getenv('MGEKO_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('MGEKO_KEY_ALIAS')
+                keyPassword System.getenv('MGEKO_KEY_PASSWORD')
+            }
         }
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
-    }
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
 }
 
@@ -36,11 +64,10 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
-    implementation "androidx.work:work-runtime:2.9.1"
+    implementation "androidx.work:work-runtime:2.11.2"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-    implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'

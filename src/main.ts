@@ -58,14 +58,19 @@ window.addEventListener('error', (e) => logError('window.error', e.error ?? e.me
 window.addEventListener('unhandledrejection', (e) => logError('unhandledrejection', e.reason));
 
 // Keep the account and the app in step: send offline changes, then follow the account bookmarks.
-const syncAccount = () => flushPending().then(syncBookmarks).catch((e) => logError('sync.account', e));
+const syncAccount = () =>
+  flushPending()
+    .then(syncBookmarks)
+    .catch((e) => logError('sync.account', e));
 
 async function boot() {
   // The store is synchronous for the views, so its data must be in memory before the first screen is drawn.
   await Promise.all([hydrate(), initHttpCache()]);
   initDownloads();
   start();
-  void refreshSession().then(syncAccount).catch((e) => logError('account.refreshSession', e));
+  void refreshSession()
+    .then(syncAccount)
+    .catch((e) => logError('account.refreshSession', e));
   window.addEventListener('online', () => void syncAccount());
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void syncAccount());
   initChapterNotifications();

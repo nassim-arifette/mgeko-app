@@ -13,7 +13,11 @@ export interface AppUpdate {
   url: string;
 }
 
-const parts = (v: string) => v.replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+const parts = (v: string) =>
+  v
+    .replace(/^v/, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
 export function isNewer(a: string, b: string): boolean {
   const x = parts(a);
   const y = parts(b);

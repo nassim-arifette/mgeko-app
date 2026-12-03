@@ -81,10 +81,7 @@ export function parseManga(slug: string, html: string, chaptersHtml?: string | n
 }
 
 export async function manga(slug: string, fresh = false): Promise<MangaDetail> {
-  const [html, chHtml] = await Promise.all([
-    getText(`/manga/${slug}/`, { fresh }),
-    getText(`/manga/${slug}/all-chapters/`, { fresh }).catch(() => null),
-  ]);
+  const [html, chHtml] = await Promise.all([getText(`/manga/${slug}/`, { fresh }), getText(`/manga/${slug}/all-chapters/`, { fresh }).catch(() => null)]);
   return parseManga(slug, html, chHtml);
 }
 
@@ -135,7 +132,10 @@ function parseChaptersDoc(doc: Document): Chapter[] {
     // Logged-out and logged-in pages use different markup; the order number is the site's global chapter id.
     const time = li.querySelector('time');
     const num = li.querySelector('.chapter-number')?.firstChild?.textContent?.trim();
-    const viewId = li.querySelector('[onclick*="changeViewStatus"]')?.getAttribute('onclick')?.match(/(\d+)\s*\)/)?.[1];
+    const viewId = li
+      .querySelector('[onclick*="changeViewStatus"]')
+      ?.getAttribute('onclick')
+      ?.match(/(\d+)\s*\)/)?.[1];
     const eye = li.querySelector('.vieweye');
     out.push({
       id,

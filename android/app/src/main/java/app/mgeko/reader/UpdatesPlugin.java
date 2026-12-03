@@ -3,6 +3,9 @@ package app.mgeko.reader;
 import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.net.Uri;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
@@ -11,6 +14,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.util.HashSet;
+import java.util.Set;
 import android.os.Build;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
@@ -108,6 +114,12 @@ public class UpdatesPlugin extends Plugin {
                     }
                 }
                 if (done < 500000) throw new Exception("Downloaded file is incomplete");
+                try {
+                    verifyUpdate(ctx, apk);
+                } catch (Exception e) {
+                    apk.delete();
+                    throw e;
+                }
                 Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", apk);
                 Intent i = new Intent(Intent.ACTION_VIEW);
                 i.setDataAndType(uri, "application/vnd.android.package-archive");
@@ -118,6 +130,45 @@ public class UpdatesPlugin extends Plugin {
                 call.reject(e.getMessage() == null ? "Download failed" : e.getMessage());
             }
         }).start();
+    }
+
+    /** Refuses an APK that is not this app, is older than it, or is not signed with the certificate of the installed app. */
+    static void verifyUpdate(Context ctx, File apk) throws Exception {
+        PackageManager pm = ctx.getPackageManager();
+        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo update = pm.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+        if (update == null) throw new Exception("Update rejected: the downloaded file is not a valid APK");
+        if (!ctx.getPackageName().equals(update.packageName)) throw new Exception("Update rejected: the downloaded APK is for another app (" + update.packageName + ")");
+        PackageInfo installed = pm.getPackageInfo(ctx.getPackageName(), flags);
+        Set<String> trusted = certificates(installed);
+        Set<String> offered = certificates(update);
+        if (trusted.isEmpty() || offered.isEmpty() || !trusted.equals(offered)) {
+            throw new Exception("Update rejected: the downloaded APK is not signed with the same certificate as the installed app");
+        }
+        if (versionCode(update) < versionCode(installed)) throw new Exception("Update rejected: the downloaded APK is older than the installed app");
+    }
+
+    private static long versionCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+    }
+
+    /** SHA-256 digests of the current signing certificates of a package. */
+    @SuppressWarnings("deprecation")
+    private static Set<String> certificates(PackageInfo info) throws Exception {
+        Signature[] signatures;
+        if (Build.VERSION.SDK_INT >= 28) {
+            if (info.signingInfo == null) return new HashSet<>();
+            signatures = info.signingInfo.hasMultipleSigners() ? info.signingInfo.getApkContentsSigners() : info.signingInfo.getSigningCertificateHistory();
+            // With a rotated key the history lists old certificates first: only the current one counts.
+            if (signatures != null && signatures.length > 1 && !info.signingInfo.hasMultipleSigners()) signatures = new Signature[] { signatures[signatures.length - 1] };
+        } else {
+            signatures = info.signatures;
+        }
+        Set<String> out = new HashSet<>();
+        if (signatures == null) return out;
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        for (Signature s : signatures) out.add(android.util.Base64.encodeToString(sha.digest(s.toByteArray()), android.util.Base64.NO_WRAP));
+        return out;
     }
 
     @PluginMethod

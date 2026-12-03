@@ -21,9 +21,7 @@ export async function downloadsView({ el }: Ctx) {
               <div class="row-sub">${esc(x.name)} · ${x.state === 'error' ? 'Error' : x.state === 'queued' ? (wifiWait ? 'Waiting for Wi-Fi' : 'Queued') : `${x.done}/${x.total || '…'}`}</div>
               <div class="bar"><i style="width:${x.total ? Math.round((x.done / x.total) * 100) : 0}%"></i></div></div>
               <div class="row-actions">${
-                x.state === 'error'
-                  ? `<button class="icon-btn sm" data-retry="${esc(x.id)}">${icon('refresh')}</button>`
-                  : ''
+                x.state === 'error' ? `<button class="icon-btn sm" data-retry="${esc(x.id)}">${icon('refresh')}</button>` : ''
               }${x.state !== 'running' ? `<button class="icon-btn sm" data-cancel="${esc(x.id)}">${icon('x')}</button>` : ''}</div></li>`,
               )
               .join('')}</ul></section>`
@@ -36,10 +34,12 @@ export async function downloadsView({ el }: Ctx) {
                 chs.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
                 return `<section class="dl-group">
               <a class="dl-head" href="#/manga/${encodeURIComponent(slug)}"><div class="row-cover sm">${cover(chs[0].cover, chs[0].mangaTitle)}</div>
-                <div><div class="row-title">${esc(chs[0].mangaTitle)}</div><div class="row-sub">${chs.length} chapter${chs.length !== 1 ? "s" : ""} · ${formatBytes(chs.reduce((s, c) => s + c.bytes, 0))}</div></div></a>
+                <div><div class="row-title">${esc(chs[0].mangaTitle)}</div><div class="row-sub">${chs.length} chapter${chs.length !== 1 ? 's' : ''} · ${formatBytes(chs.reduce((s, c) => s + c.bytes, 0))}</div></div></a>
               <ul class="chapters">${chs
                 .map(
-                  (c) => `<li><a href="#/read/${encodeURIComponent(slug)}/${encodeURIComponent(c.id)}"><div class="ch-main"><span class="ch-name">${esc(c.name)}</span><span class="ch-date">${c.pageCount} pages · ${formatBytes(c.bytes)}</span></div></a>
+                  (
+                    c,
+                  ) => `<li><a href="#/read/${encodeURIComponent(slug)}/${encodeURIComponent(c.id)}"><div class="ch-main"><span class="ch-name">${esc(c.name)}</span><span class="ch-date">${c.pageCount} pages · ${formatBytes(c.bytes)}</span></div></a>
                   <button class="dl-btn" data-del="${esc(c.id)}" aria-label="Delete">${icon('trash')}</button></li>`,
                 )
                 .join('')}</ul></section>`;

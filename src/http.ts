@@ -9,7 +9,10 @@ export const IMG_FALLBACK_HOST = 'https://images.mgeko.cc';
 const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Mobile Safari/537.36';
 
 export class HttpError extends Error {
-  constructor(public status: number, url: string) {
+  constructor(
+    public status: number,
+    url: string,
+  ) {
     super(
       status === 403 || status === 429 || status === 503
         ? `mgeko refused the request (${status}), probably its anti-bot protection. Wait a moment and try again.`

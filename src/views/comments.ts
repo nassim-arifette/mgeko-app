@@ -11,9 +11,7 @@ const SORTS: [CommentSort, string][] = [
 let sort: CommentSort = 'top';
 
 function commentHtml(c: Comment, reply = false): string {
-  const body = c.spoiler
-    ? `<div class="cm-body spoiler" data-spoiler><div>${c.html}</div><span>Spoiler · tap to reveal</span></div>`
-    : `<div class="cm-body">${c.html}</div>`;
+  const body = c.spoiler ? `<div class="cm-body spoiler" data-spoiler><div>${c.html}</div><span>Spoiler · tap to reveal</span></div>` : `<div class="cm-body">${c.html}</div>`;
   return `<div class="cm ${reply ? 'reply' : ''}" data-id="${c.id}">
     <img class="cm-av" src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
     <div class="cm-main">
@@ -246,7 +244,7 @@ export async function mountComments(el: HTMLElement, location: string) {
       if (!(await confirmSheet('Delete this comment?', 'This cannot be undone.', 'Delete', true))) return;
       try {
         await deleteComment(id);
-        (cm.classList.contains('reply') ? cm : cm.closest('.cm-thread') ?? cm).remove();
+        (cm.classList.contains('reply') ? cm : (cm.closest('.cm-thread') ?? cm)).remove();
         toast('Comment deleted');
       } catch (err) {
         toast(err instanceof Error ? err.message : String(err));

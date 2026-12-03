@@ -168,7 +168,8 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Keeps the services in step while reading: a change of the read chapters is sent a few seconds later. */
 export function startTrackerSync() {
-  const due = () => Object.keys(store.library()).filter((slug) => connected().some((t) => typeof linkOf(slug, t.id) === 'object' && (state().pushed[slug]?.[t.id] ?? -1) < localProgress(slug)));
+  const due = () =>
+    Object.keys(store.library()).filter((slug) => connected().some((t) => typeof linkOf(slug, t.id) === 'object' && (state().pushed[slug]?.[t.id] ?? -1) < localProgress(slug)));
   const schedule = () => {
     if (!connected().length || timer) return;
     timer = setTimeout(() => {

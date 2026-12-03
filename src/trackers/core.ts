@@ -88,6 +88,8 @@ export function onTrackersChange(fn: () => void): () => void {
 
 export interface Res {
   status: number;
+  // Shapes differ per service; each client narrows what it reads.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any;
 }
 

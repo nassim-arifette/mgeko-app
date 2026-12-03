@@ -102,7 +102,7 @@ export function parseProfile(html: string): Profile {
   const av = doc.querySelector('#preview')?.getAttribute('src') ?? '';
   return {
     email: html.match(/email:\s*'([^']*)'/)?.[1] ?? '',
-    commentName: name ? name.getAttribute('value') ?? '' : null,
+    commentName: name ? (name.getAttribute('value') ?? '') : null,
     avatar: av ? (av.startsWith('http') ? av : IMG_BASE + av) : '',
   };
 }

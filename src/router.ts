@@ -53,9 +53,7 @@ const TABS = [
 
 function renderTabs(active?: string) {
   const nav = document.getElementById('tabs')!;
-  nav.innerHTML = TABS.map(
-    ([k, href, ic, label]) => `<a href="${href}" class="tab ${k === active ? 'on' : ''}" data-tab="${k}">${icon(ic)}<span>${label}</span></a>`,
-  ).join('');
+  nav.innerHTML = TABS.map(([k, href, ic, label]) => `<a href="${href}" class="tab ${k === active ? 'on' : ''}" data-tab="${k}">${icon(ic)}<span>${label}</span></a>`).join('');
 }
 
 async function render() {

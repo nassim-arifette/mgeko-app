@@ -68,9 +68,12 @@ export function trackProgress(o: {
   setCurrent(o.resumePage);
   save(true);
 
-  const io = new IntersectionObserver((ents) => {
-    for (const e of ents) if (e.isIntersecting) setCurrent(Number((e.target as HTMLElement).dataset.n));
-  }, pageObserverOptions(pagesEl, mode));
+  const io = new IntersectionObserver(
+    (ents) => {
+      for (const e of ents) if (e.isIntersecting) setCurrent(Number((e.target as HTMLElement).dataset.n));
+    },
+    pageObserverOptions(pagesEl, mode),
+  );
   pagesEl.querySelectorAll('.page').forEach((p) => io.observe(p));
   const endIo = new IntersectionObserver((ents) => ents.some((e) => e.isIntersecting) && (setCurrent(pageCount), o.onEnd()), endObserverOptions(pagesEl, mode));
   const endEl = pagesEl.querySelector('.chapter-end');
@@ -97,7 +100,10 @@ export function trackProgress(o: {
     if (!slider.dataset.drag) return;
     delete slider.dataset.drag;
     if (commit) seek(Number(slider.value));
-    else (slider.value = String(current)), (pc.textContent = `${current} / ${pageCount}`);
+    else {
+      slider.value = String(current);
+      pc.textContent = `${current} / ${pageCount}`;
+    }
   };
   track.addEventListener('touchstart', (e) => (e.preventDefault(), start(e.touches[0].clientX)), { passive: false });
   track.addEventListener('touchmove', (e) => (e.preventDefault(), preview(e.touches[0].clientX)), { passive: false });

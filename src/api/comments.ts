@@ -24,9 +24,24 @@ export interface Comment {
 export type CommentSort = 'top' | 'newest' | 'oldest';
 
 export interface RawComment {
-  id: number; author: string; data: string; data_truncated?: boolean; thumb?: string; added?: string; likes?: number; dislikes?: number;
-  spoiler?: boolean; can_delete?: boolean; can_edit?: boolean; role?: string; reply_to_author?: string | null; location?: string; reply_count?: number;
-  next_reply_page?: number | null; replies?: RawComment[]; redacted?: boolean;
+  id: number;
+  author: string;
+  data: string;
+  data_truncated?: boolean;
+  thumb?: string;
+  added?: string;
+  likes?: number;
+  dislikes?: number;
+  spoiler?: boolean;
+  can_delete?: boolean;
+  can_edit?: boolean;
+  role?: string;
+  reply_to_author?: string | null;
+  location?: string;
+  reply_count?: number;
+  next_reply_page?: number | null;
+  replies?: RawComment[];
+  redacted?: boolean;
 }
 
 const ALLOWED_TAGS = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'SPAN', 'IMG', 'UL', 'OL', 'LI', 'BLOCKQUOTE']);
@@ -212,7 +227,6 @@ export interface Notif {
   location: string;
   read: boolean;
 }
-
 
 export interface NotificationsResponse {
   notifications: { id: number; notification_text: string; notification_created: string; notification_type: string; notification_location?: string; is_read: boolean }[];

@@ -62,7 +62,10 @@ export async function mangaView({ el, params }: Ctx) {
       cm.hidden = tab !== 'comments';
       el.querySelectorAll<HTMLElement>('#mtabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
       if (tab === 'comments' && !cm.children.length) void mountComments(cm, d.commentSlug || d.slug);
-      if (tab === 'chapters') (list.refresh(), list.repaint());
+      if (tab === 'chapters') {
+        list.refresh();
+        list.repaint();
+      }
       if (t.closest('.topbar')) el.querySelector('#mtabs')!.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
@@ -75,7 +78,11 @@ export async function mangaView({ el, params }: Ctx) {
     if (t.closest('#markAll')) {
       const all = store.readSet(d.slug).size >= d.chapters.length;
       if (await confirmSheet(all ? 'Mark all as unread?' : 'Mark all as read?', `${d.chapters.length} chapters`))
-        void syncRead(d, d.chapters.map((c) => c.id), !all);
+        void syncRead(
+          d,
+          d.chapters.map((c) => c.id),
+          !all,
+        );
       return;
     }
     const dlBtn = t.closest<HTMLElement>('[data-dl]');
@@ -85,7 +92,11 @@ export async function mangaView({ el, params }: Ctx) {
       if (dl.isDownloaded(id)) {
         if (await confirmSheet('Delete download?', chapterName(d, id), 'Delete', true)) await dl.deleteDownloaded(id);
       } else if (dl.queued(id)) dl.queued(id)!.state === 'error' ? dl.retry(id) : dl.cancel(id);
-      else enqueue(d, d.chapters.filter((c) => c.id === id));
+      else
+        enqueue(
+          d,
+          d.chapters.filter((c) => c.id === id),
+        );
       return;
     }
   });
@@ -148,7 +159,14 @@ function downloadMenu(d: MangaDetail) {
   sheet(`Download`, [
     [`Next 10`, () => enqueue(d, next10)],
     [`All unread (${unread.length})`, () => enqueue(d, unread)],
-    [`All (${d.chapters.length})`, () => enqueue(d, asc.filter((c) => !dl.isDownloaded(c.id)))],
+    [
+      `All (${d.chapters.length})`,
+      () =>
+        enqueue(
+          d,
+          asc.filter((c) => !dl.isDownloaded(c.id)),
+        ),
+    ],
   ]);
 }
 
@@ -159,7 +177,16 @@ function chapterMenu(d: MangaDetail, id: string) {
   sheet(chapterName(d, id), [
     [read.has(id) ? 'Mark as unread' : 'Mark as read', () => syncRead(d, [id], !read.has(id))],
     ['Mark read up to here', () => syncRead(d, older, true)],
-    [dl.isDownloaded(id) ? 'Delete download' : 'Download', () => (dl.isDownloaded(id) ? dl.deleteDownloaded(id) : enqueue(d, d.chapters.filter((c) => c.id === id)))],
+    [
+      dl.isDownloaded(id) ? 'Delete download' : 'Download',
+      () =>
+        dl.isDownloaded(id)
+          ? dl.deleteDownloaded(id)
+          : enqueue(
+              d,
+              d.chapters.filter((c) => c.id === id),
+            ),
+    ],
   ]);
 }
 
@@ -183,7 +210,17 @@ function sheet(title: string, actions: [string, () => unknown][]) {
 
 async function toggleFav(d: MangaDetail) {
   const on = !store.isFavorite(d.slug);
-  if (on) store.addFavorite({ slug: d.slug, title: d.title, cover: d.cover, chapterCount: d.chapters.length, latestChapter: d.chapters[0]?.name, latestId: d.chapters[0]?.id, latestAt: chapterTime(d.chapters[0]), latestOrder: d.chapters[0]?.order });
+  if (on)
+    store.addFavorite({
+      slug: d.slug,
+      title: d.title,
+      cover: d.cover,
+      chapterCount: d.chapters.length,
+      latestChapter: d.chapters[0]?.name,
+      latestId: d.chapters[0]?.id,
+      latestAt: chapterTime(d.chapters[0]),
+      latestOrder: d.chapters[0]?.order,
+    });
   else store.removeFavorite(d.slug);
   toast(on ? 'Added to library' : 'Removed from library');
   if (currentSession().loggedIn && d.id) {

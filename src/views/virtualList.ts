@@ -50,7 +50,11 @@ export function virtualList<T>(
     to = b;
     const slice = items.slice(a * cols, b * cols);
     const keep = new Set(slice.map(opts.key));
-    for (const [k, node] of rows) if (!keep.has(k)) (node.remove(), rows.delete(k));
+    for (const [k, node] of rows) {
+      if (keep.has(k)) continue;
+      node.remove();
+      rows.delete(k);
+    }
     let at = ul.firstElementChild;
     for (const item of slice) {
       const k = opts.key(item);

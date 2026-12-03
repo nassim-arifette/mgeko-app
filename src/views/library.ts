@@ -17,7 +17,14 @@ let refreshing = false;
 let query = '';
 
 /** Lower case, without accents or punctuation, so "shepherds" finds "The Shepherd's…". */
-const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const fold = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 
 export function libraryView({ el }: Ctx) {
   el.innerHTML = `
@@ -74,7 +81,13 @@ export function libraryView({ el }: Ctx) {
     if (!none.hidden) none.innerHTML = emptyBox('search', 'No series found', `Nothing in your library matches "${esc(query)}".`);
     syncKeyed(
       grid,
-      items.map(({ e, fresh }) => [e.slug, card({ slug: e.slug, title: e.title, cover: e.cover }, { badge: fresh ? 'New' : undefined, sub: [e.latestChapter, timeAgo(e.latestAt)].filter(Boolean).join(' · ') })] as const),
+      items.map(
+        ({ e, fresh }) =>
+          [
+            e.slug,
+            card({ slug: e.slug, title: e.title, cover: e.cover }, { badge: fresh ? 'New' : undefined, sub: [e.latestChapter, timeAgo(e.latestAt)].filter(Boolean).join(' · ') }),
+          ] as const,
+      ),
     );
   };
   draw();
@@ -125,7 +138,7 @@ async function refreshAll(draw: () => void, quiet = false) {
   if (refreshing) return;
   refreshing = true;
   draw();
-  let news = 0;
+  let news: number;
   try {
     news = (await refreshLibrary()).news;
   } finally {

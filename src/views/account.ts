@@ -110,7 +110,10 @@ export function accountView({ el }: Ctx) {
         logOpen
           ? `<section class="panel log">${
               getLog()
-                .map((e) => `<div class="log-item"><b>${esc(e.context)}${e.count > 1 ? ` ×${e.count}` : ''}</b><small>${esc(new Date(e.at).toLocaleString('en-GB'))}</small><p>${esc(e.message)}</p></div>`)
+                .map(
+                  (e) =>
+                    `<div class="log-item"><b>${esc(e.context)}${e.count > 1 ? ` ×${e.count}` : ''}</b><small>${esc(new Date(e.at).toLocaleString('en-GB'))}</small><p>${esc(e.message)}</p></div>`,
+                )
                 .join('') || '<p class="muted small center">Nothing recorded.</p>'
             }${getLog().length ? '<div class="center"><button class="btn" id="clearLog">Clear log</button></div>' : ''}</section>`
           : ''

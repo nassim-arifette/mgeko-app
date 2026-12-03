@@ -13,7 +13,11 @@ const ICONS: Record<string, string> = {
   clock: '<circle cx="12" cy="12" r="9"/>' + P('M12 7v5l3 2'),
   download: P('M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2'),
   search: '<circle cx="11" cy="11" r="7"/>' + P('m20 20-3.5-3.5'),
-  settings: '<circle cx="12" cy="12" r="3"/>' + P('M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'),
+  settings:
+    '<circle cx="12" cy="12" r="3"/>' +
+    P(
+      'M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+    ),
   back: P('M15 18 9 12l6-6'),
   chevronRight: P('m9 18 6-6-6-6'),
   heart: P('M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z'),
@@ -67,7 +71,10 @@ export function card(m: MangaCard, opts: { badge?: string; sub?: string } = {}):
 }
 
 export function skeletonCards(n: number, row = false): string {
-  return Array.from({ length: n }, () => `<div class="card skel${row ? '' : ''}"><div class="card-cover"></div><div class="skel-line"></div><div class="skel-line short"></div></div>`).join('');
+  return Array.from(
+    { length: n },
+    () => `<div class="card skel${row ? '' : ''}"><div class="card-cover"></div><div class="skel-line"></div><div class="skel-line short"></div></div>`,
+  ).join('');
 }
 
 export function errorBox(e: unknown, retryLabel = 'Retry'): string {
@@ -142,8 +149,13 @@ export function syncKeyed(container: HTMLElement, items: (readonly [key: string,
 export function shortAgo(s: string): string {
   if (!s) return '';
   const map: Record<string, [string, string]> = {
-    year: ['year', 'years'], month: ['month', 'months'], week: ['week', 'weeks'], day: ['day', 'days'],
-    hour: ['hour', 'hours'], minute: ['min', 'min'], second: ['s', 's'],
+    year: ['year', 'years'],
+    month: ['month', 'months'],
+    week: ['week', 'weeks'],
+    day: ['day', 'days'],
+    hour: ['hour', 'hours'],
+    minute: ['min', 'min'],
+    second: ['s', 's'],
   };
   const first = s.split(',')[0].trim();
   const m = first.match(/^(\d+)\s+(year|month|week|day|hour|minute|second)s?/i);

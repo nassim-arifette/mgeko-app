@@ -1,21 +1,18 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# R8 keep rules for the release build.
+# Capacitor and WorkManager ship their own consumer rules; the rules below cover this app's classes,
+# which are only reached by reflection.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Capacitor plugin: instantiated by class, methods found through @PluginMethod / @PermissionCallback.
+-keep class app.mgeko.reader.UpdatesPlugin { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# WorkManager stores the worker class name and creates it through its (Context, WorkerParameters) constructor.
+-keep class app.mgeko.reader.UpdateWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keepnames class app.mgeko.reader.UpdateWorker
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Readable stack traces.
+-keepattributes SourceFile,LineNumberTable
+
+# WorkManager's Room database implementation is created by name (WorkDatabase_Impl).
+-keep class * extends androidx.room.RoomDatabase { <init>(); }

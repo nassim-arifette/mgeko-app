@@ -26,12 +26,23 @@ interface Media {
 
 export function toMatch(m: Media): Match {
   const names = [m.title.english, m.title.romaji, m.title.native, ...(m.synonyms ?? [])].filter((x): x is string => !!x);
-  return { id: String(m.id), title: names[0] ?? String(m.id), alt: names.slice(1), chapters: m.chapters ?? undefined, year: m.startDate?.year ?? undefined, type: [m.format, m.countryOfOrigin].filter(Boolean).join(' · ') };
+  return {
+    id: String(m.id),
+    title: names[0] ?? String(m.id),
+    alt: names.slice(1),
+    chapters: m.chapters ?? undefined,
+    year: m.startDate?.year ?? undefined,
+    type: [m.format, m.countryOfOrigin].filter(Boolean).join(' · '),
+  };
 }
 
 /** Name and id of the account a token belongs to. */
 export async function viewer(token: string): Promise<{ user: string; userId: string }> {
-  const r = await request(API, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ query: '{Viewer{id name}}' }) });
+  const r = await request(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ query: '{Viewer{id name}}' }),
+  });
   check(r, 'AniList');
   return { user: r.data.data.Viewer.name, userId: String(r.data.data.Viewer.id) };
 }
@@ -59,6 +70,10 @@ export const anilist: Tracker = {
   },
   async save(id, progress, current: Entry) {
     const keep = current.status === 'COMPLETED' || current.status === 'REPEATING' || current.status === 'CURRENT';
-    await gql('mutation($m:Int,$p:Int,$s:MediaListStatus){SaveMediaListEntry(mediaId:$m,progress:$p,status:$s){id}}', { m: Number(id), p: progress, ...(keep ? {} : { s: 'CURRENT' }) });
+    await gql('mutation($m:Int,$p:Int,$s:MediaListStatus){SaveMediaListEntry(mediaId:$m,progress:$p,status:$s){id}}', {
+      m: Number(id),
+      p: progress,
+      ...(keep ? {} : { s: 'CURRENT' }),
+    });
   },
 };

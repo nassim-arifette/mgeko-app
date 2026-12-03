@@ -58,7 +58,12 @@ describe('parseManga (signed out)', () => {
     const fallback = parseManga(SLUG, series, null);
     expect(fallback.chapters.map((c) => [c.id, c.name, c.order])).toEqual(d.chapters.map((c) => [c.id, c.name, c.order]));
     expect(fallback.chapters[0]).toEqual({
-      id: 'the-shepherd-wizard-chapter-45-eng-li', name: 'Chapter 45', date: '', ago: '21 hours, 11 minutes', order: 630029, viewed: undefined,
+      id: 'the-shepherd-wizard-chapter-45-eng-li',
+      name: 'Chapter 45',
+      date: '',
+      ago: '21 hours, 11 minutes',
+      order: 630029,
+      viewed: undefined,
     });
     expect(fallback.chapters.every((c) => c.viewed === undefined)).toBe(true);
   });

@@ -5,7 +5,8 @@ import { esc } from '../../ui';
 export function pagesHtml(pages: string[], eager: number): string {
   return pages
     .map(
-      (src, i) => `<div class="page" data-n="${i + 1}"><img ${i < eager ? '' : 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer" src="${esc(src)}" alt="Page ${i + 1}"><span class="pnum">${i + 1}</span></div>`,
+      (src, i) =>
+        `<div class="page" data-n="${i + 1}"><img ${i < eager ? '' : 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer" src="${esc(src)}" alt="Page ${i + 1}"><span class="pnum">${i + 1}</span></div>`,
     )
     .join('');
 }
@@ -32,6 +33,8 @@ export function bindImageRetry(pagesEl: HTMLElement) {
 
 /** Resolves once the images have loaded or failed (8 s at most), i.e. when the layout above a page is stable. */
 export function settle(imgs: HTMLImageElement[]): Promise<void> {
-  const all = Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => (i.addEventListener('load', r, { once: true }), i.addEventListener('error', r, { once: true }))))));
+  const all = Promise.all(
+    imgs.map((i) => (i.complete ? null : new Promise((r) => (i.addEventListener('load', r, { once: true }), i.addEventListener('error', r, { once: true }))))),
+  );
   return Promise.race([all.then(() => undefined), new Promise<void>((r) => setTimeout(r, 8000))]);
 }

@@ -29,7 +29,11 @@ export function chapterIdFromHref(href: string | null): string | null {
 
 /** "45-eng-li" -> "Chapter 45", "44-5-eng-li" -> "Chapter 44.5". */
 export function chapterLabel(raw: string): string {
-  let s = raw.trim().replace(/^.*-chapter-/, '').replace(/(-eng)?(-li)?$/i, '').replace(/-eng-?.*$/i, '');
+  let s = raw
+    .trim()
+    .replace(/^.*-chapter-/, '')
+    .replace(/(-eng)?(-li)?$/i, '')
+    .replace(/-eng-?.*$/i, '');
   if (/^\d+(-\d+)?$/.test(s)) return 'Chapter ' + s.replace('-', '.');
   s = s.replace(/-/g, ' ').trim();
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : raw;

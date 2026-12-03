@@ -52,7 +52,14 @@ interface Node {
 
 export function toMatch(n: Node): Match {
   const t = n.alternative_titles ?? {};
-  return { id: String(n.id), title: n.title, alt: [t.en, t.ja, ...(t.synonyms ?? [])].filter((x): x is string => !!x), chapters: n.num_chapters || undefined, year: n.start_date ? Number(n.start_date.slice(0, 4)) : undefined, type: n.media_type };
+  return {
+    id: String(n.id),
+    title: n.title,
+    alt: [t.en, t.ja, ...(t.synonyms ?? [])].filter((x): x is string => !!x),
+    chapters: n.num_chapters || undefined,
+    year: n.start_date ? Number(n.start_date.slice(0, 4)) : undefined,
+    type: n.media_type,
+  };
 }
 
 export const mal: Tracker = {
@@ -63,7 +70,10 @@ export const mal: Tracker = {
     // The API rejects queries shorter than 3 or longer than 64 characters.
     const query = q.trim().slice(0, 64);
     if (query.length < 3) return [];
-    const r = check(await request(`${API}/manga?${form({ q: query, limit: '10', nsfw: 'true', fields: 'alternative_titles,num_chapters,media_type,start_date' })}`, { headers: await headers() }), 'MyAnimeList');
+    const r = check(
+      await request(`${API}/manga?${form({ q: query, limit: '10', nsfw: 'true', fields: 'alternative_titles,num_chapters,media_type,start_date' })}`, { headers: await headers() }),
+      'MyAnimeList',
+    );
     return (r.data.data as { node: Node }[]).map((x) => toMatch(x.node));
   },
   async entry(id) {
@@ -74,6 +84,9 @@ export const mal: Tracker = {
   async save(id, progress, current) {
     const keep = current.status === 'completed' || current.status === 'reading';
     const body = form({ num_chapters_read: String(progress), ...(keep ? {} : { status: 'reading' }) });
-    check(await request(`${API}/manga/${id}/my_list_status`, { method: 'PUT', headers: { ...(await headers()), 'Content-Type': 'application/x-www-form-urlencoded' }, body }), 'MyAnimeList');
+    check(
+      await request(`${API}/manga/${id}/my_list_status`, { method: 'PUT', headers: { ...(await headers()), 'Content-Type': 'application/x-www-form-urlencoded' }, body }),
+      'MyAnimeList',
+    );
   },
 };

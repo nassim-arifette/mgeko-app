@@ -10,19 +10,19 @@ Unofficial Android reader for [mgeko.cc](https://www.mgeko.cc), built with Vite,
 
 ## Site requests used
 
-| Purpose | Request |
-| --- | --- |
-| Trending | `GET /api/most-viewed/?period=1d\|1w\|1m` (JSON) |
-| Catalogue / search / filters | `GET /browse-comics/data/?page=&sort=&q=&type=&status=&include_genres=&exclude_genres=&safe_mode=` (JSON + HTML) · `GET /autocomplete?term=` |
-| Series | `GET /manga/{slug}/` · chapters `GET /manga/{slug}/all-chapters/` |
-| Chapter | `GET /reader/en/{chapter}/` → images `imgsrv5.com/sv2/...` (fallback `images.mgeko.cc`) |
-| Session | `GET /usercheck/` · `POST /portal/api/login/` (`user`, `pass`, CSRF) · `POST /portal/api/signup/` · `POST /portal/api/logout/` |
-| Account bookmarks | `POST /api/v1/addbookmark/` · `POST /api/v1/bookmarkremovel/` (`{manga_id}`) · `GET /portal/bookmark/?page=` |
-| Viewed chapters | `POST /chapter/changeview/` (`{chapterId}`, toggle) |
-| Comments | `GET /cmt/get/comments/` · `POST /cmt/new/comment/` · `/cmt/new/reply/` · `/cmt/edit/comment/` · `/cmt/delete/comment/` · `/cmt/add/comment/like/` · `/cmt/add/comment/dislike/` |
-| Reactions / rating | `GET\|POST /cmt/chapters/{n}/reactions/` · `POST /put/manga/ratings/` |
-| Notifications | `GET /cmt/get/notifications/` · `POST /cmt/notifications/read/` · `/read/all/` · `/delete/` |
-| Latest releases (background check) | `GET /jumbo/manga/?results=N&filter=All` |
+| Purpose                            | Request                                                                                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Trending                           | `GET /api/most-viewed/?period=1d\|1w\|1m` (JSON)                                                                                                                                 |
+| Catalogue / search / filters       | `GET /browse-comics/data/?page=&sort=&q=&type=&status=&include_genres=&exclude_genres=&safe_mode=` (JSON + HTML) · `GET /autocomplete?term=`                                     |
+| Series                             | `GET /manga/{slug}/` · chapters `GET /manga/{slug}/all-chapters/`                                                                                                                |
+| Chapter                            | `GET /reader/en/{chapter}/` → images `imgsrv5.com/sv2/...` (fallback `images.mgeko.cc`)                                                                                          |
+| Session                            | `GET /usercheck/` · `POST /portal/api/login/` (`user`, `pass`, CSRF) · `POST /portal/api/signup/` · `POST /portal/api/logout/`                                                   |
+| Account bookmarks                  | `POST /api/v1/addbookmark/` · `POST /api/v1/bookmarkremovel/` (`{manga_id}`) · `GET /portal/bookmark/?page=`                                                                     |
+| Viewed chapters                    | `POST /chapter/changeview/` (`{chapterId}`, toggle)                                                                                                                              |
+| Comments                           | `GET /cmt/get/comments/` · `POST /cmt/new/comment/` · `/cmt/new/reply/` · `/cmt/edit/comment/` · `/cmt/delete/comment/` · `/cmt/add/comment/like/` · `/cmt/add/comment/dislike/` |
+| Reactions / rating                 | `GET\|POST /cmt/chapters/{n}/reactions/` · `POST /put/manga/ratings/`                                                                                                            |
+| Notifications                      | `GET /cmt/get/notifications/` · `POST /cmt/notifications/read/` · `/read/all/` · `/delete/`                                                                                      |
+| Latest releases (background check) | `GET /jumbo/manga/?results=N&filter=All`                                                                                                                                         |
 
 On Android, requests go through `CapacitorHttp` (no CORS, shared cookies). In a browser (`npm run dev`) they go through the Vite proxy (`/mg`, `/img5`, `/imgcdn`).
 

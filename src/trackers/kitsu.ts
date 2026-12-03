@@ -14,7 +14,11 @@ interface Token {
 }
 
 async function token(params: Record<string, string>): Promise<Pick<Account, 'token' | 'refresh' | 'expires'>> {
-  const r = await request(`${BASE}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form({ ...params, client_id: CLIENT_ID, client_secret: CLIENT_SECRET }) });
+  const r = await request(`${BASE}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form({ ...params, client_id: CLIENT_ID, client_secret: CLIENT_SECRET }),
+  });
   if (r.status === 400 || r.status === 401) throw new TrackerError('Kitsu: wrong email or password', 401);
   check(r, 'Kitsu');
   const t = r.data as Token;
@@ -49,7 +53,14 @@ interface Manga {
 export function toMatch(m: Manga): Match {
   const a = m.attributes;
   const alt = [...Object.values(a.titles ?? {}), ...(a.abbreviatedTitles ?? [])].filter((t) => !!t && t !== a.canonicalTitle);
-  return { id: String(m.id), title: a.canonicalTitle ?? String(m.id), alt: [...new Set(alt)], chapters: a.chapterCount ?? undefined, year: a.startDate ? Number(a.startDate.slice(0, 4)) : undefined, type: a.subtype };
+  return {
+    id: String(m.id),
+    title: a.canonicalTitle ?? String(m.id),
+    alt: [...new Set(alt)],
+    chapters: a.chapterCount ?? undefined,
+    year: a.startDate ? Number(a.startDate.slice(0, 4)) : undefined,
+    type: a.subtype,
+  };
 }
 
 export const kitsu: Tracker = {
@@ -57,12 +68,21 @@ export const kitsu: Tracker = {
   name: 'Kitsu',
   url: (id) => `https://kitsu.app/manga/${id}`,
   async search(q) {
-    const r = check(await request(`${BASE}/edge/manga?filter[text]=${encodeURIComponent(q)}&page[limit]=10&fields[manga]=canonicalTitle,titles,abbreviatedTitles,chapterCount,subtype,startDate`, { headers: { Accept: JSON_API } }), 'Kitsu');
+    const r = check(
+      await request(
+        `${BASE}/edge/manga?filter[text]=${encodeURIComponent(q)}&page[limit]=10&fields[manga]=canonicalTitle,titles,abbreviatedTitles,chapterCount,subtype,startDate`,
+        { headers: { Accept: JSON_API } },
+      ),
+      'Kitsu',
+    );
     return (r.data.data as Manga[]).map(toMatch);
   },
   async entry(id) {
     const user = state().accounts.kitsu?.userId;
-    const r = check(await request(`${BASE}/edge/library-entries?filter[userId]=${user}&filter[mangaId]=${id}&fields[libraryEntries]=progress,status`, { headers: await headers() }), 'Kitsu');
+    const r = check(
+      await request(`${BASE}/edge/library-entries?filter[userId]=${user}&filter[mangaId]=${id}&fields[libraryEntries]=progress,status`, { headers: await headers() }),
+      'Kitsu',
+    );
     const e = r.data.data?.[0];
     return e ? { entryId: String(e.id), progress: e.attributes.progress ?? 0, status: e.attributes.status } : { progress: 0 };
   },
@@ -70,10 +90,24 @@ export const kitsu: Tracker = {
     const keep = current.status === 'completed' || current.status === 'current';
     const attributes = { progress, ...(keep ? {} : { status: 'current' }) };
     if (current.entryId) {
-      check(await request(`${BASE}/edge/library-entries/${current.entryId}`, { method: 'PATCH', headers: await headers(), body: JSON.stringify({ data: { type: 'libraryEntries', id: current.entryId, attributes } }) }), 'Kitsu');
+      check(
+        await request(`${BASE}/edge/library-entries/${current.entryId}`, {
+          method: 'PATCH',
+          headers: await headers(),
+          body: JSON.stringify({ data: { type: 'libraryEntries', id: current.entryId, attributes } }),
+        }),
+        'Kitsu',
+      );
       return;
     }
     const relationships = { user: { data: { type: 'users', id: state().accounts.kitsu!.userId } }, manga: { data: { type: 'manga', id } } };
-    check(await request(`${BASE}/edge/library-entries`, { method: 'POST', headers: await headers(), body: JSON.stringify({ data: { type: 'libraryEntries', attributes, relationships } }) }), 'Kitsu');
+    check(
+      await request(`${BASE}/edge/library-entries`, {
+        method: 'POST',
+        headers: await headers(),
+        body: JSON.stringify({ data: { type: 'libraryEntries', attributes, relationships } }),
+      }),
+      'Kitsu',
+    );
   },
 };

@@ -4,9 +4,7 @@ import { fixture, fixtureJSON } from './fixture';
 vi.mock('../src/http', () => ({ SITE: 'https://www.mgeko.cc', getText: vi.fn(), getJSON: vi.fn() }));
 
 import { getJSON, getText } from '../src/http';
-import {
-  browse, browseQuery, parseBrowse, parseLatestReleases, parseMostViewed, parseSuggest, type BrowseResponse, type MostViewedResponse,
-} from '../src/api/catalogue';
+import { browse, browseQuery, parseBrowse, parseLatestReleases, parseMostViewed, parseSuggest, type BrowseResponse, type MostViewedResponse } from '../src/api/catalogue';
 
 const COVER = /^https:\/\/imgsrv5\.com\/avatar\/288x412\/media\/manga_covers\/.+\.(jpe?g|png|webp)$/i;
 
@@ -126,7 +124,14 @@ describe('browseQuery', () => {
       browseQuery({ q: 'wolf', sort: 'rating', type: 'manhwa', status: 'ongoing', include_genres: ['Action', 'Sci fi'], exclude_genres: ['Harem'], safe_mode: false }, 3),
     );
     expect(Object.fromEntries(q)).toEqual({
-      page: '3', sort: 'rating', q: 'wolf', type: 'manhwa', status: 'ongoing', include_genres: 'Action,Sci fi', exclude_genres: 'Harem', safe_mode: '0',
+      page: '3',
+      sort: 'rating',
+      q: 'wolf',
+      type: 'manhwa',
+      status: 'ongoing',
+      include_genres: 'Action,Sci fi',
+      exclude_genres: 'Harem',
+      safe_mode: '0',
     });
   });
 });

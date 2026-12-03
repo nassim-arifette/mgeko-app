@@ -151,7 +151,10 @@ function ready(what: string): boolean {
 function persist(coll: Coll, keys: string[]) {
   if (!ready(coll)) return;
   if (backend === 'indexeddb') {
-    idb(keys.map((key) => ({ store: STORES[coll], key, value: valueOf(coll, key) })), `store.persist ${coll}`);
+    idb(
+      keys.map((key) => ({ store: STORES[coll], key, value: valueOf(coll, key) })),
+      `store.persist ${coll}`,
+    );
   } else if (coll === 'details') lsSaveDetails();
   else lsSave(LEGACY[coll], snapshot(coll));
 }
@@ -326,7 +329,9 @@ function setEntry(slug: string, e: LibraryEntry | undefined) {
   emit();
 }
 
-export function addFavorite(m: Pick<MangaCard, 'slug' | 'title' | 'cover'> & { chapterCount?: number; latestChapter?: string; latestId?: string; latestAt?: number; latestOrder?: number }) {
+export function addFavorite(
+  m: Pick<MangaCard, 'slug' | 'title' | 'cover'> & { chapterCount?: number; latestChapter?: string; latestId?: string; latestAt?: number; latestOrder?: number },
+) {
   const old = lib[m.slug];
   setEntry(m.slug, {
     slug: m.slug,
@@ -355,7 +360,17 @@ export function removeFavorite(slug: string) {
 export function updateFavoriteFromDetail(d: MangaDetail) {
   const old = lib[d.slug];
   if (!old) return;
-  setEntry(d.slug, { ...old, title: d.title, cover: d.cover || old.cover, chapterCount: d.chapters.length, latestChapter: d.chapters[0]?.name, latestId: d.chapters[0]?.id, latestAt: chapterTime(d.chapters[0]) || old.latestAt, latestOrder: d.chapters[0]?.order || old.latestOrder, checkedAt: Date.now() });
+  setEntry(d.slug, {
+    ...old,
+    title: d.title,
+    cover: d.cover || old.cover,
+    chapterCount: d.chapters.length,
+    latestChapter: d.chapters[0]?.name,
+    latestId: d.chapters[0]?.id,
+    latestAt: chapterTime(d.chapters[0]) || old.latestAt,
+    latestOrder: d.chapters[0]?.order || old.latestOrder,
+    checkedAt: Date.now(),
+  });
 }
 
 // ---- Read state & history -----------------------------------------------
