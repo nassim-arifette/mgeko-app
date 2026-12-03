@@ -263,7 +263,10 @@ class ReaderActivity : ComponentActivity() {
         adapter.preload(p)
         if (p >= c.pages.size - 2 && finished != c.id) {
             finished = c.id
-            app.scope.launch { app.repo.finished(c.mangaSlug, c.id) }
+            app.scope.launch {
+                app.repo.finished(c.mangaSlug, c.id)
+                if (app.trackerSync.state.value.accounts.isNotEmpty()) runCatching { app.trackerSync.sync(listOf(c.mangaSlug)) }
+            }
             // The next chapter's page list is fetched ahead so "Next" opens without a wait.
             c.next?.let { id -> lifecycleScope.launch { runCatching { app.downloads.saved(id) ?: app.site.chapter(id) } } }
         }

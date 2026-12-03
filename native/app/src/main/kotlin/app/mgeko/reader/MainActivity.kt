@@ -61,6 +61,14 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent?) {
         val u = intent?.data ?: return
+        if (u.scheme == "mgeko" && (u.host == "anilist" || u.host == "mal")) {
+            val app = application as App
+            app.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                val text = try { app.trackerSync.handleAuthUrl(u.toString())?.let { "$it connected." } } catch (e: Exception) { e.message }
+                if (text != null) android.widget.Toast.makeText(this@MainActivity, text, android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val id = u.pathSegments.firstOrNull() ?: return
         if (u.scheme == "mgeko" && (u.host == "manga" || u.host == "comments")) deepLink.value = "${u.host}/${Uri.encode(id)}"
     }

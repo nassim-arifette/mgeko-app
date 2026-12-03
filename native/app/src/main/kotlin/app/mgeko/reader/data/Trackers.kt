@@ -42,10 +42,12 @@ object TrackerText {
         .replace(Regex("['’`]"), "")
         .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
-    /** The match whose title or other name is exactly one of `names`, if there is exactly one such series. */
+    /** The match whose title or other name is exactly one of `names`, if there is exactly one such series; when several are, the only one whose main title is the first of `names`. */
     fun exactMatch(names: List<String>, matches: List<TrackerMatch>): TrackerMatch? {
         val wanted = names.map(::fold).filter { it.isNotEmpty() }.toSet()
-        return matches.filter { m -> (m.alt + m.title).any { fold(it) in wanted } }.singleOrNull()
+        val hits = matches.filter { m -> (m.alt + m.title).any { fold(it) in wanted } }
+        val main = names.firstOrNull()?.let(::fold)
+        return hits.singleOrNull() ?: hits.filter { fold(it.title) == main }.singleOrNull()
     }
 
     /** Number of a chapter from its id (`…-chapter-45-eng-li`, `…-chapter-45-5-eng-li` for 45.5), or null. */

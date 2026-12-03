@@ -23,6 +23,7 @@ class TrackersTest {
         assertEquals(a, TrackerText.exactMatch(listOf("solo leveling!"), listOf(a, b)))
         assertNull(TrackerText.exactMatch(listOf("Solo"), listOf(a, b)))
         assertNull(TrackerText.exactMatch(listOf("Solo Leveling"), listOf(a, a.copy(id = 3))))
+        assertEquals(a, TrackerText.exactMatch(listOf("Solo Leveling", "Only I Level up"), listOf(a, TrackerMatch(4, null, "Only I Level Up", listOf("Solo Leveling")))))
     }
 
     @Test

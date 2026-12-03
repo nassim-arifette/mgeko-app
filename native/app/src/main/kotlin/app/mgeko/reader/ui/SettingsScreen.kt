@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import app.mgeko.reader.data.TrackerSync
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -267,6 +268,85 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             }) { Text("Export a list file") }
             if (trackNote.isNotEmpty()) Text(trackNote, style = MaterialTheme.typography.bodySmall)
             if (unmatched.isNotEmpty()) Text("Not found: $unmatched", style = MaterialTheme.typography.bodySmall)
+            TrackerAccounts(app, busy, ::run)
         }
+    }
+}
+
+/** Direct sync: one row per service to connect or disconnect an account, and a button to send the progress now. */
+@Composable
+private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String) -> Unit) {
+    val sync = app.trackerSync
+    val state by sync.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    Text("Or send your progress straight to an account after each chapter.", style = MaterialTheme.typography.bodySmall)
+    for (id in TrackerSync.ORDER) {
+        val account = state.accounts[id]
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(TrackerSync.NAMES.getValue(id))
+                Text(account?.user?.ifEmpty { "Connected" } ?: "Not connected", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (account != null) TextButton(onClick = { sync.disconnect(id) }) { Text("Disconnect") } else TextButton(onClick = { dialog = id }) { Text("Connect") }
+        }
+    }
+    if (state.accounts.isNotEmpty()) {
+        OutlinedButton(enabled = !busy, onClick = {
+            run {
+                val r = sync.sync { progress = it }
+                progress = ""
+                result = (listOf("${r.updated} updated") + (if (r.unmatched > 0) listOf("${r.unmatched} not found") else emptyList()) + r.errors).joinToString(", ") + "."
+                ""
+            }
+        }) { Text("Sync now") }
+        (progress.ifEmpty { result }).let { if (it.isNotEmpty()) Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+    dialog?.let { id ->
+        val name = TrackerSync.NAMES.getValue(id)
+        var first by remember(id) { mutableStateOf(if (id == TrackerSync.KITSU_KEY) "" else sync.clientId(id)) }
+        var second by remember(id) { mutableStateOf("") }
+        var error by remember(id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text(name) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (id == TrackerSync.KITSU_KEY) {
+                        OutlinedTextField(first, { first = it }, label = { Text("Kitsu email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                        OutlinedTextField(second, { second = it }, label = { Text("Kitsu password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    } else {
+                        Text(
+                            if (id == TrackerSync.ANILIST) "Create a client in AniList > Settings > Developer with mgeko://anilist as redirect URL, and paste its ID."
+                            else "Create a client in MyAnimeList > API (type \"other\") with mgeko://mal as redirect URL, and paste its ID.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedTextField(first, { first = it }, label = { Text("Client ID") }, singleLine = true)
+                    }
+                    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && first.isNotBlank(), onClick = {
+                    run {
+                        try {
+                            if (id == TrackerSync.KITSU_KEY) {
+                                sync.connectKitsu(first.trim(), second)
+                            } else {
+                                sync.setClientId(id, first)
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(sync.signInUrl(id))))
+                            }
+                            dialog = null
+                        } catch (e: java.io.IOException) {
+                            error = errorText(e)
+                        }
+                        ""
+                    }
+                }) { Text(if (id == TrackerSync.KITSU_KEY) "Sign in" else "Continue") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+        )
     }
 }
