@@ -121,12 +121,21 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Group("Account")
         if (user != null) {
-            Text(user!!, Modifier.padding(horizontal = 16.dp), fontWeight = FontWeight.Medium)
+            val account by app.profile.collectAsState()
+            LaunchedEffect(user) { runCatching { app.site.profile() }.onSuccess(app::setProfile) }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Avatar(account?.avatar.orEmpty(), account?.commentName ?: user!!, 64)
+                Column {
+                    Text(account?.commentName ?: user!!, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                    if (account?.commentName != null && account?.commentName != user) Text(user!!, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    account?.email?.takeIf { it.isNotEmpty() && it != user }?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = { run { "${app.repo.importBookmarks()} new series added from your bookmarks." } }) { Text("Import bookmarks") }
                 OutlinedButton(onClick = onNotifications) { Text("Notifications") }
-                OutlinedButton(enabled = !busy, onClick = { run { profile = app.site.profile(); "" } }) { Text("Profile") }
-                OutlinedButton(enabled = !busy, onClick = { run { app.site.logout(); app.prefs.setUser(null); "Signed out." } }) { Text("Sign out") }
+                OutlinedButton(enabled = !busy, onClick = { run { profile = app.site.profile().also(app::setProfile); "" } }) { Text("Edit profile") }
+                OutlinedButton(enabled = !busy, onClick = { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }) { Text("Sign out") }
             }
         } else {
             var name by rememberSaveable { mutableStateOf("") }
@@ -176,6 +185,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                     val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
                         ?: throw java.io.IOException("Could not read the picture.")
                     picture = app.site.uploadAvatar(bytes, context.contentResolver.getType(uri) ?: "image/jpeg")
+                    app.setProfile(p.copy(avatar = picture))
                     "Picture changed."
                 }
             }
@@ -201,6 +211,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                             if (p.commentName != null && display.trim() != p.commentName && display.isNotBlank()) app.site.changeCommentName(display.trim())
                             if (mail.trim() != p.email || newPass.isNotEmpty()) app.site.updateAccount(mail.trim(), newPass)
                             profile = null
+                            runCatching { app.site.profile() }.onSuccess(app::setProfile)
                             "Profile saved."
                         }
                     }) { Text("Save") }

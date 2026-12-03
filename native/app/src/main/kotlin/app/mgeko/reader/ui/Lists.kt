@@ -127,7 +127,10 @@ fun HomeScreen(
                         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground), null, Modifier.width(36.dp).graphicsLayer(scaleX = 1.7f, scaleY = 1.7f))
                         Text("Mgeko", Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.Bold, fontSize = 22.sp)
                         if (user != null) androidx.compose.material3.IconButton(onNotifications) { androidx.compose.material3.Icon(Icons.Outlined.Notifications, "Notifications") }
-                        androidx.compose.material3.IconButton(onSettings) { androidx.compose.material3.Icon(Icons.Outlined.AccountCircle, "Settings") }
+                        androidx.compose.material3.IconButton(onSettings) {
+                            val account by app.profile.collectAsState()
+                            if (user != null) Avatar(account?.avatar.orEmpty(), account?.commentName ?: user!!, 30) else androidx.compose.material3.Icon(Icons.Outlined.AccountCircle, "Settings")
+                        }
                     }
                 }
                 item {
@@ -288,7 +291,10 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
 }
 
 @Composable
-fun LibraryScreen(app: App, onManga: (String) -> Unit) {
+fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = {}) {
+    val user by app.prefs.user.collectAsState()
+    var importing by remember { mutableStateOf(false) }
+    var imported by remember { mutableStateOf<String?>(null) }
     val entries by app.db.library().watch().collectAsState(emptyList())
     val read by app.db.read().watchAll().collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
@@ -309,6 +315,16 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit) {
     PullToRefreshBox(refreshing, { refreshing = true; scope.launch { app.repo.refreshLibrary({ app.log.add("library.refresh", it) }); refreshing = false } }) {
         Column(Modifier.fillMaxSize()) {
             OutlinedTextField(query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = !importing, onClick = {
+                    if (user == null) onSettings() else scope.launch {
+                        importing = true
+                        imported = runCatching { "${app.repo.importBookmarks()} new series added" }.getOrElse { app.log.add("bookmarks.import", it); message(it) }
+                        importing = false
+                    }
+                }) { Text(if (importing) "Importing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks") }
+                imported?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
             if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("unread" to "Unread first", "updated" to "Updated", "added" to "Added", "az" to "A–Z")) { (id, label) -> FilterChip(sort == id, { sort = id }, { Text(label) }) }
             }

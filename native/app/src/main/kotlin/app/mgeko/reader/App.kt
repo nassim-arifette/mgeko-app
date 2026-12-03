@@ -43,6 +43,20 @@ class App : Application(), SingletonImageLoader.Factory {
     val downloads by lazy { app.mgeko.reader.data.Downloads(this, db, prefs) }
     val updater by lazy { app.mgeko.reader.data.Updater(this, client) }
     val recommender by lazy { app.mgeko.reader.data.Recommender(db, site, prefs, app.mgeko.reader.data.AniListRecs(client, site)) }
+    private val profileFile by lazy { File(filesDir, "profile.txt") }
+
+    /** The signed-in account as last read from the site (email, comment name, picture), kept so it shows without a request. */
+    val profile by lazy {
+        kotlinx.coroutines.flow.MutableStateFlow(
+            runCatching { profileFile.readLines() }.getOrNull()?.takeIf { it.size == 3 }?.let { app.mgeko.reader.site.Profile(it[0], it[1].ifEmpty { null }, it[2]) },
+        )
+    }
+
+    fun setProfile(p: app.mgeko.reader.site.Profile?) {
+        profile.value = p
+        runCatching { if (p == null) profileFile.delete() else profileFile.writeText(listOf(p.email, p.commentName.orEmpty(), p.avatar).joinToString("\n")) }
+    }
+
     val log by lazy { app.mgeko.reader.data.ErrorLog(File(filesDir, "errors.json")) }
     val trackerSync by lazy { app.mgeko.reader.data.TrackerSync(db, site, client, java.io.File(filesDir, "tracker-sync.json")) }
     val trackers by lazy { app.mgeko.reader.data.Trackers(db, site, client, java.io.File(filesDir, "tracker-links.json")) }

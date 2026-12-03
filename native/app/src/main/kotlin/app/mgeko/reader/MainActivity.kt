@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
                         NavHost(nav, "home", Modifier.weight(1f)) {
                             composable("home") { HomeScreen(app, openManga, read, { go("browse") }, { go("history") }, { nav.navigate("settings") }, { nav.navigate("notifications") }) }
                             composable("browse") { BrowseScreen(app, openManga) }
-                            composable("library") { LibraryScreen(app, openManga) }
+                            composable("library") { LibraryScreen(app, openManga) { nav.navigate("settings") } }
                             composable("history") { HistoryScreen(app, openManga, read) }
                             composable("downloads") { DownloadsScreen(app, read) }
                             composable("settings") { SettingsScreen(app) { nav.navigate("notifications") } }

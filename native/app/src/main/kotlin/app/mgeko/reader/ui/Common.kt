@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -102,4 +103,14 @@ fun timeAgo(at: Long, now: Long = System.currentTimeMillis()): String {
 fun errorText(e: Throwable, fallback: String = "Something went wrong."): String = when (e) {
     is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException -> "No connection. Saved chapters stay readable."
     else -> e.message ?: fallback
+}
+
+/** The account picture as a disc, or the first letter of `name` when there is none. */
+@Composable
+fun Avatar(url: String, name: String, size: Int) {
+    val shape = androidx.compose.foundation.shape.CircleShape
+    if (url.isNotEmpty()) AsyncImage(url, null, Modifier.size(size.dp).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    else Box(Modifier.size(size.dp).clip(shape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+        Text(name.take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = (size * 0.42f).sp)
+    }
 }
