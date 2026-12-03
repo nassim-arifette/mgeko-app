@@ -47,10 +47,10 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
         return remote.count { it.slug !in have }
     }
 
-    suspend fun refreshLibrary(onProgress: (Int, Int) -> Unit = { _, _ -> }) {
+    suspend fun refreshLibrary(onError: (Throwable) -> Unit = {}, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
         val all = db.library().all()
         all.forEachIndexed { i, e ->
-            runCatching { site.manga(e.slug, fresh = true) }.onSuccess { seen(it) }
+            runCatching { site.manga(e.slug, fresh = true) }.onSuccess { seen(it) }.onFailure(onError)
             onProgress(i + 1, all.size)
         }
     }

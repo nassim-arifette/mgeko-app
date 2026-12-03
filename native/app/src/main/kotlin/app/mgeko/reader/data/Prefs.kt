@@ -36,6 +36,8 @@ data class Settings(
     val downloadDir: String = "app",
     /** Vertical reader zoom, 1 = fit width. */
     val readerZoom: Float = 1f,
+    /** Paged reader zoom, 1 = whole page. */
+    val pagedZoom: Float = 1f,
 )
 
 class Prefs(context: Context, scope: CoroutineScope) {
@@ -52,6 +54,7 @@ class Prefs(context: Context, scope: CoroutineScope) {
         val theme = stringPreferencesKey("theme")
         val downloadDir = stringPreferencesKey("downloadDir")
         val readerZoom = floatPreferencesKey("readerZoom")
+        val pagedZoom = floatPreferencesKey("pagedZoom")
         val user = stringPreferencesKey("user")
         val recent = stringPreferencesKey("recentSearches")
     }
@@ -63,6 +66,7 @@ class Prefs(context: Context, scope: CoroutineScope) {
             this[K.readerMode] ?: d.readerMode, this[K.wifiOnly] ?: d.wifiOnlyDownloads, this[K.notify] ?: d.notifyNewChapters,
             this[K.autoUpdate] ?: d.autoUpdate, this[K.theme] ?: d.theme,
             this[K.downloadDir] ?: d.downloadDir, this[K.readerZoom] ?: d.readerZoom,
+            this[K.pagedZoom] ?: d.pagedZoom,
         )
     }
 
@@ -89,6 +93,7 @@ class Prefs(context: Context, scope: CoroutineScope) {
             it[K.theme] = s.theme
             it[K.downloadDir] = s.downloadDir
             it[K.readerZoom] = s.readerZoom
+            it[K.pagedZoom] = s.pagedZoom
         }
     }
 

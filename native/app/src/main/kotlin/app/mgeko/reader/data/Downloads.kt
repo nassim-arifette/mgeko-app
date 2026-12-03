@@ -29,12 +29,53 @@ class Downloads(private val context: Context, private val db: Db, private val pr
     private val appDir = File(context.filesDir, "downloads")
     private val documentsDir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "Mgeko")
 
-    /** The folder of a chapter: where it already is, else where new downloads go. */
-    fun folder(chapterId: String): File {
+    private val found = java.util.concurrent.ConcurrentHashMap<String, File>()
+
+    /**
+     * The folder of a chapter: where it already is, else where new downloads go. In Documents that is
+     * `Mgeko/<series>/<chapter>`, the layout of the 2.x app; 3.0.0 wrote `Mgeko/<chapter>`.
+     */
+    fun folder(chapterId: String, slug: String? = null): File {
+        found[chapterId]?.takeIf { it.isDirectory }?.let { return it }
         val safe = chapterId.replace('/', '_')
-        val all = listOf(File(appDir, safe), File(documentsDir, safe))
-        return all.firstOrNull { it.isDirectory } ?: if (prefs.settings.value.downloadDir == "documents" && DOCUMENTS_OK) all[1] else all[0]
+        val flat = listOf(File(appDir, safe), File(documentsDir, safe))
+        val existing = flat.firstOrNull { it.isDirectory }
+            ?: documentsDir.listFiles()?.firstNotNullOfOrNull { s -> File(s, safe).takeIf { it.isDirectory } }
+        if (existing != null) return existing.also { found[chapterId] = it }
+        return if (prefs.settings.value.downloadDir == "documents" && DOCUMENTS_OK) File(File(documentsDir, slug ?: chapterId.substringBefore("-chapter-")), safe) else flat[0]
     }
+
+    /** Whether Android lets the app read files in Documents that an earlier install of it wrote. */
+    fun canReadAllFiles() = android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager()
+
+    /**
+     * Adds the chapters found in Documents/Mgeko that the app does not list: those saved by the 2.x app, or by this one
+     * before it was reinstalled. Returns how many were added.
+     */
+    suspend fun importDocuments(): Int = withContext(Dispatchers.IO) {
+        var added = 0
+        val dirs = documentsDir.listFiles()?.filter { it.isDirectory }.orEmpty()
+        // A folder holding pages is a chapter (3.0.0 layout); otherwise it is a series holding chapter folders.
+        val chapters = dirs.flatMap { d -> if (pageCount(d) > 0) listOf(null to d) else d.listFiles()?.filter { it.isDirectory }.orEmpty().map { d.name to it } }
+        for ((series, dir) in chapters) {
+            val id = dir.name
+            val n = pageCount(dir)
+            if (n == 0 || db.downloads().get(id) != null) continue
+            val old = runCatching { SiteJson.decodeFromString(ChapterData.serializer(), File(dir, "meta.json").readText()) }.getOrNull()
+            val slug = old?.mangaSlug ?: series ?: id.substringBefore("-chapter-")
+            val entry = db.library().get(slug)
+            val title = old?.mangaTitle ?: entry?.title ?: slug.split('-').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+            val name = old?.name ?: app.mgeko.reader.site.chapterLabel(id)
+            found[id] = dir
+            if (old == null) runCatching { File(dir, "meta.json").writeText(SiteJson.encodeToString(ChapterData.serializer(), ChapterData(id, null, slug, title, name, List(n) { "" }, null, null))) }
+                .onFailure { found.remove(id) }.getOrNull() ?: continue
+            db.downloads().put(Download(id, slug, title, entry?.cover.orEmpty(), name, n, n, dir.listFiles()?.sumOf { it.length() } ?: 0L, Download.STATE_DONE, createdAt = dir.lastModified()))
+            added++
+        }
+        added
+    }
+
+    private fun pageCount(dir: File) = dir.list()?.count { it.endsWith(".img") } ?: 0
 
     private fun meta(chapterId: String) = File(folder(chapterId), "meta.json")
 
@@ -90,6 +131,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             dao.put(d.copy(state = Download.STATE_RUNNING, error = null))
             try {
                 val c = app.site.chapter(d.chapterId)
+                app.downloads.folder(c.id, d.mangaSlug).mkdirs()
                 if (c.pages.isEmpty()) throw IllegalStateException("No pages")
                 val done = AtomicInteger(0)
                 val gate = Semaphore(3)

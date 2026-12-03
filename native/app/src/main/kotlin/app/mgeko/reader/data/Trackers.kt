@@ -52,11 +52,7 @@ object TrackerText {
     }
 
     /** Number of a chapter from its id (`…-chapter-45-eng-li`, `…-chapter-45-5-eng-li` for 45.5), or null. */
-    fun chapterNumber(chapterId: String): Double? {
-        val m = Regex("-chapter-(\\d+)(?:-(\\d+))?(?=-|$)").findAll(chapterId).lastOrNull() ?: return null
-        val part = m.groupValues[2]
-        return (if (part.isNotEmpty() && part.length <= 2) "${m.groupValues[1]}.$part" else m.groupValues[1]).toDoubleOrNull()
-    }
+    fun chapterNumber(chapterId: String): Double? = app.mgeko.reader.site.chapterNumberOf(chapterId)
 
     /** What trackers call progress: the highest chapter read, rounded down. */
     fun progress(readIds: Iterable<String>): Int = readIds.maxOfOrNull { (chapterNumber(it) ?: 0.0).toInt() } ?: 0

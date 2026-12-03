@@ -1,6 +1,7 @@
 package app.mgeko.reader.reader
 
 import android.graphics.Bitmap
+import android.graphics.PointF
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -29,6 +30,9 @@ class PageAdapter(
     private val paged: Boolean,
     private val gap: Int,
     private val onTap: () -> Unit,
+    /** Paged mode: zoom applied to every page (1 = whole page) and reported back when the reader pinches. */
+    var zoom: Float = 1f,
+    private val onZoom: (Float) -> Unit = {},
 ) : RecyclerView.Adapter<PageAdapter.Holder>() {
     /** Height/width of the pages measured so far, so an item recycled and bound again keeps its place without a jump. */
     private val ratios = FloatArray(pages.size)
@@ -41,6 +45,21 @@ class PageAdapter(
         var job: Job? = null
     }
 
+    private val bound = HashSet<Holder>()
+
+    private fun applyZoom(h: Holder) {
+        if (!paged || !h.image.isReady) return
+        val fit = h.image.minScale
+        // Zoomed pages open at their top, where reading starts.
+        if (zoom > 1.01f) h.image.setScaleAndCenter(fit * zoom, PointF(h.image.sWidth / 2f, 0f)) else h.image.resetScaleAndCenter()
+    }
+
+    /** Sets the zoom of the pages on screen and of those shown next. */
+    fun zoomTo(z: Float) {
+        zoom = z.coerceIn(1f, MAX_PAGED)
+        bound.forEach(::applyZoom)
+    }
+
     override fun getItemCount() = pages.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -50,6 +69,15 @@ class PageAdapter(
                 setMinimumScaleType(SubsamplingScaleImageView.SCALE_TYPE_CENTER_INSIDE)
                 setDoubleTapZoomDuration(200)
                 maxScale = 4f
+                setOnStateChangedListener(object : SubsamplingScaleImageView.OnStateChangedListener {
+                    override fun onScaleChanged(newScale: Float, origin: Int) {
+                        if (origin == SubsamplingScaleImageView.ORIGIN_ANIM || minScale <= 0f) return
+                        zoom = (Math.round(newScale / minScale * 10) / 10f).coerceIn(1f, MAX_PAGED)
+                        onZoom(zoom)
+                    }
+
+                    override fun onCenterChanged(newCenter: PointF?, origin: Int) {}
+                })
             } else {
                 // The list scrolls; the page itself only fills the width.
                 setMinimumScaleType(SubsamplingScaleImageView.SCALE_TYPE_CENTER_CROP)
@@ -95,6 +123,7 @@ class PageAdapter(
     }
 
     private fun load(h: Holder, position: Int, width: Int) {
+        bound += h
         h.job?.cancel()
         h.error.visibility = View.GONE
         h.progress.visibility = View.VISIBLE
@@ -108,6 +137,7 @@ class PageAdapter(
                 h.image.setOnImageEventListener(object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
                     override fun onReady() {
                         h.progress.visibility = View.GONE
+                        applyZoom(h)
                     }
 
                     override fun onImageLoadError(e: Exception) = fail(h, position, width)
@@ -130,6 +160,7 @@ class PageAdapter(
     }
 
     override fun onViewRecycled(h: Holder) {
+        bound -= h
         h.job?.cancel()
         h.job = null
         h.image.recycle()
@@ -142,5 +173,6 @@ class PageAdapter(
 
     companion object {
         private const val PLACEHOLDER_RATIO = 1.4f
+        const val MAX_PAGED = 3f
     }
 }

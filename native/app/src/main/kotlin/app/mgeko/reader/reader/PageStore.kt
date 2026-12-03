@@ -28,7 +28,11 @@ class PageStore(private val client: OkHttpClient, private val cacheDir: File, pr
     private val network = Semaphore(4)
     private val flying = ConcurrentHashMap<String, CompletableDeferred<PageFile>>()
 
-    fun downloadedFile(chapterId: String, index: Int): File = File(folder(chapterId), "$index.img")
+    /** A saved page: `0007.img`, or `7.img` as written by 3.0.0. */
+    fun downloadedFile(chapterId: String, index: Int): File {
+        val dir = folder(chapterId)
+        return File(dir, "$index.img").takeIf { it.exists() } ?: File(dir, "%04d.img".format(index))
+    }
 
     private fun cacheFile(url: String): File {
         val h = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }

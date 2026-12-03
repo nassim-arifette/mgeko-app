@@ -42,6 +42,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mgeko.reader.App
+import app.mgeko.reader.R
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Notifications
 import app.mgeko.reader.data.Download
 import app.mgeko.reader.site.BrowseFilters
 import app.mgeko.reader.site.Catalogue
@@ -57,63 +62,114 @@ private fun message(e: Throwable) = errorText(e)
 private fun Section(title: String) = Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(start = 12.dp, top = 18.dp, bottom = 8.dp))
 
 @Composable
-fun HomeScreen(app: App, onManga: (String) -> Unit) {
-    data class Home(val popular: List<MangaCard>, val latest: List<MangaCard>)
+fun HomeScreen(
+    app: App, onManga: (String) -> Unit, onRead: (String, Int, String) -> Unit = { _, _, _ -> }, onSearch: () -> Unit = {},
+    onHistory: () -> Unit = {}, onSettings: () -> Unit = {}, onNotifications: () -> Unit = {},
+) {
+    data class Home(val popular: List<MangaCard>, val fresh: List<MangaCard>, val top: List<MangaCard>, val latest: List<MangaCard>)
     var state by remember { mutableStateOf<Load<Home>>(Load.Busy) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
-    var period by rememberSaveable { mutableStateOf("1w") }
+    var period by rememberSaveable { mutableStateOf("1d") }
     LaunchedEffect(attempt, period) {
         state = try {
             coroutineScope {
-                val popular = async { app.site.mostViewed(period) }
-                val latest = async { app.site.browse(BrowseFilters(safeMode = app.prefs.settings.value.safeMode)).items }
-                Load.Ok(Home(popular.await(), latest.await()))
+                val safe = app.prefs.settings.value.safeMode
+                val popular = async { app.site.mostViewed(period).take(15) }
+                val fresh = async { runCatching { app.site.browse(BrowseFilters(sort = "recently_added", safeMode = safe)).items.take(15) }.getOrDefault(emptyList()) }
+                val top = async { runCatching { app.site.browse(BrowseFilters(sort = "rating", safeMode = safe)).items.take(15) }.getOrDefault(emptyList()) }
+                val latest = async { app.site.browse(BrowseFilters(safeMode = safe)).items.take(18) }
+                Load.Ok(Home(popular.await(), fresh.await(), top.await(), latest.await()))
             }
         } catch (e: Exception) {
             if (state is Load.Ok) state else Load.Failed(message(e))
         }
         refreshing = false
     }
+    val user by app.prefs.user.collectAsState()
+    val history by app.db.history().watch().collectAsState(emptyList())
+    val library by app.db.library().watch().collectAsState(emptyList())
     var forYou by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
-    LaunchedEffect(Unit) { forYou = runCatching { app.recommender.forYou() }.onFailure { app.log.add("recommend", it) }.getOrDefault(emptyList()) }
+    // Recomputed when the library changes, so the section appears right after a backup import.
+    LaunchedEffect(library.size, history.size, attempt) {
+        forYou = runCatching { app.recommender.forYou() }.onFailure { app.log.add("recommend", it) }.getOrDefault(forYou)
+    }
+    val strip: @Composable (List<MangaCard>, Boolean) -> Unit = { list, ranked ->
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(list.size, key = { list[it].slug }) { i ->
+                val m = list[i]
+                Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, stars(m.rating) ?: m.latest, if (ranked) "${i + 1}" else null) { onManga(m.slug) } }
+            }
+        }
+    }
     LoadBox(state, { state = Load.Busy; attempt++ }) { home ->
         PullToRefreshBox(refreshing, { refreshing = true; app.http.expire(); attempt++ }) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground), null, Modifier.width(36.dp).graphicsLayer(scaleX = 1.7f, scaleY = 1.7f))
+                        Text("Mgeko", Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                        if (user != null) androidx.compose.material3.IconButton(onNotifications) { androidx.compose.material3.Icon(Icons.Outlined.Notifications, "Notifications") }
+                        androidx.compose.material3.IconButton(onSettings) { androidx.compose.material3.Icon(Icons.Outlined.AccountCircle, "Settings") }
+                    }
+                }
+                item {
+                    androidx.compose.material3.Surface(
+                        onClick = onSearch, shape = androidx.compose.foundation.shape.RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) { Text("Search manga, manhwa…", Modifier.padding(horizontal = 18.dp, vertical = 13.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                if (history.isNotEmpty()) {
+                    item { SectionHead("Continue reading", onHistory) }
+                    item {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(history.take(12), key = { it.slug }) { h ->
+                                Column(Modifier.width(112.dp)) {
+                                    MangaTile(h.title, h.cover, h.chapterName + if (h.pageCount > 0) " · p.${h.page + 1}/${h.pageCount}" else "") { onRead(h.chapterId, h.page, h.cover) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (forYou.isNotEmpty()) {
+                    item { Section("For you") }
+                    item { strip(forYou, false) }
+                }
+                item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Section("Popular") }
+                        Box(Modifier.weight(1f)) { Section("Trending") }
                         for ((id, label) in listOf("1d" to "Today", "1w" to "Week", "1m" to "Month")) {
                             FilterChip(period == id, { period = id }, { Text(label) }, Modifier.padding(top = 10.dp, end = 8.dp))
                         }
                     }
                 }
-                item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(home.popular, key = { it.slug }) { m -> Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, m.latest) { onManga(m.slug) } } }
-                    }
+                item { strip(home.popular, true) }
+                if (home.fresh.isNotEmpty()) {
+                    item { SectionHead("New releases", onSearch) }
+                    item { strip(home.fresh, false) }
                 }
-                if (forYou.isNotEmpty()) {
-                    item { Section("For you") }
-                    item {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(forYou, key = { it.slug }) { m -> Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, m.rating?.let { "★ $it" }) { onManga(m.slug) } } }
-                        }
-                    }
+                if (home.top.isNotEmpty()) {
+                    item { SectionHead("Top rated", onSearch) }
+                    item { strip(home.top, false) }
                 }
-                item { Section("Latest updates") }
-                items(home.latest, key = { it.slug }) { m ->
-                    Row(Modifier.fillMaxWidth().clickable { onManga(m.slug) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Cover(m.cover, Modifier.width(56.dp))
-                        Column(Modifier.padding(start = 12.dp)) {
-                            Text(m.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                            Text(listOfNotNull(m.rating?.let { "★ $it" }, m.views).joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                item { SectionHead("Latest updates", onSearch) }
+                items(home.latest.chunked(3)) { row ->
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (m in row) Box(Modifier.weight(1f)) { MangaTile(m.title, m.cover, m.latest ?: stars(m.rating)) { onManga(m.slug) } }
+                        repeat(3 - row.size) { Box(Modifier.weight(1f)) }
                     }
                 }
             }
         }
     }
+}
+
+private fun stars(rating: Double?) = rating?.takeIf { it > 0 }?.let { "★ %.1f".format(java.util.Locale.US, it) }
+
+@Composable
+private fun SectionHead(title: String, onAll: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.weight(1f)) { Section(title) }
+    TextButton(onAll, Modifier.padding(top = 8.dp)) { Text("See all") }
 }
 
 @Composable
@@ -221,7 +277,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit) {
             },
         )
     }
-    PullToRefreshBox(refreshing, { refreshing = true; scope.launch { runCatching { app.repo.refreshLibrary() }.onFailure { app.log.add("library.refresh", it) }; refreshing = false } }) {
+    PullToRefreshBox(refreshing, { refreshing = true; scope.launch { app.repo.refreshLibrary({ app.log.add("library.refresh", it) }); refreshing = false } }) {
         Column(Modifier.fillMaxSize()) {
             OutlinedTextField(query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
             if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

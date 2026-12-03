@@ -242,6 +242,22 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         Group("Downloads")
         Toggle("Wi-Fi only", s.wifiOnlyDownloads) { v -> set { it.copy(wifiOnlyDownloads = v) } }
         if (Downloads.DOCUMENTS_OK) Choice("Save to", listOf("app" to "App storage", "documents" to "Documents/Mgeko"), s.downloadDir) { v -> set { it.copy(downloadDir = v) } }
+        if (Downloads.DOCUMENTS_OK) {
+            var found by remember { mutableStateOf<String?>(null) }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Row(Modifier.padding(horizontal = 4.dp)) {
+                TextButton({
+                    scope.launch {
+                        val n = runCatching { app.downloads.importDocuments() }.onFailure { app.log.add("downloads.import", it) }.getOrDefault(0)
+                        found = if (n > 0) "$n chapters added" else if (app.downloads.canReadAllFiles()) "Nothing new in Documents/Mgeko" else "Nothing readable. After a reinstall, allow file access first."
+                    }
+                }) { Text("Find chapters in Documents") }
+                if (!app.downloads.canReadAllFiles()) TextButton({
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + context.packageName)))
+                }) { Text("Allow file access") }
+            }
+            found?.let { Text(it, Modifier.padding(horizontal = 16.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
 
         Group("Reader")
         Choice("Mode", listOf("vertical" to "Vertical", "paged-ltr" to "Pages →", "paged-rtl" to "Pages ←"), s.readerMode) { v -> set { it.copy(readerMode = v) } }

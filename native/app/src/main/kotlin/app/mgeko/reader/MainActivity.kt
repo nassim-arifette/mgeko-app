@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
         val app = application as App
-        val tabs = listOf("home" to "Home", "browse" to "Browse", "library" to "Library", "history" to "History", "downloads" to "Saved", "settings" to "Settings")
+        val tabs = listOf("home" to "Home", "browse" to "Browse", "library" to "Library", "history" to "History", "downloads" to "Downloads")
         setContent {
             val settings by app.prefs.settings.collectAsState()
             MgekoTheme(settings.theme) {
@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
                             for ((id, label) in tabs) NavigationRailItem(selected = route == id, onClick = { go(id) }, icon = { tabIcon(id) }, label = { Text(label) })
                         }
                         NavHost(nav, "home", Modifier.weight(1f)) {
-                            composable("home") { HomeScreen(app, openManga) }
+                            composable("home") { HomeScreen(app, openManga, read, { go("browse") }, { go("history") }, { nav.navigate("settings") }, { nav.navigate("notifications") }) }
                             composable("browse") { BrowseScreen(app, openManga) }
                             composable("library") { LibraryScreen(app, openManga) }
                             composable("history") { HistoryScreen(app, openManga, read) }

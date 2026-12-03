@@ -31,6 +31,7 @@ import androidx.viewpager2.widget.ViewPager2
 import app.mgeko.reader.App
 import app.mgeko.reader.data.HistoryEntry
 import app.mgeko.reader.site.ChapterData
+import app.mgeko.reader.site.neighbours
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -49,6 +50,7 @@ class ReaderActivity : ComponentActivity() {
     private lateinit var counter: TextView
     private lateinit var slider: android.widget.SeekBar
     private lateinit var zoomRow: LinearLayout
+    private var pages: PageAdapter? = null
     private lateinit var zoomLabel: TextView
     private lateinit var prev: TextView
     private lateinit var next: TextView
@@ -227,7 +229,10 @@ class ReaderActivity : ComponentActivity() {
         message(null)
         loading = lifecycleScope.launch {
             try {
-                val c = app.downloads.saved(id) ?: app.site.chapter(id)
+                val loaded = app.downloads.saved(id) ?: app.site.chapter(id)
+                // Previous / next follow the chapter numbers, not the site's links, which follow upload order.
+                val around = runCatching { neighbours(app.site.manga(loaded.mangaSlug).chapters, id) }.getOrNull()
+                val c = if (around != null) loaded.copy(prev = around.first, next = around.second) else loaded
                 if (c.pages.isEmpty()) return@launch message("This chapter has no pages.")
                 chapter = c
                 show(c)
@@ -244,7 +249,8 @@ class ReaderActivity : ComponentActivity() {
         val paged = s.readerMode != "vertical"
         position = position.coerceIn(0, c.pages.size - 1)
         val gap = if (s.readerGap && !paged) (8 * resources.displayMetrics.density).toInt() else 0
-        val adapter = PageAdapter(lifecycleScope, store, c.id, c.pages, paged, gap, ::toggleBars)
+        val adapter = PageAdapter(lifecycleScope, store, c.id, c.pages, paged, gap, ::toggleBars, s.pagedZoom, ::zoomed)
+        pages = adapter
         content = if (paged) ViewPager2(this).apply {
             layoutDirection = if (s.readerMode == "paged-rtl") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             this.adapter = adapter
@@ -276,8 +282,7 @@ class ReaderActivity : ComponentActivity() {
                 }
             })
         }, ::toggleBars, ::zoomed).apply { zoomTo(s.readerZoom) }
-        zoomRow.visibility = if (paged) View.GONE else View.VISIBLE
-        zoomLabel.text = "${Math.round(s.readerZoom * 100)}%"
+        zoomLabel.text = "${Math.round((if (paged) s.pagedZoom else s.readerZoom) * 100)}%"
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         title.text = "${c.mangaTitle} · ${c.name}"
         prev.alpha = if (c.prev != null) 1f else 0.3f
@@ -285,16 +290,23 @@ class ReaderActivity : ComponentActivity() {
         moved(position, adapter)
     }
 
-    /** Remembers the zoom of the vertical reader for the next chapters. */
+    /** Remembers the zoom for the next pages and chapters, separately for the vertical and the paged reader. */
     private fun zoomed(z: Float) {
         zoomLabel.text = "${Math.round(z * 100)}%"
-        app.scope.launch { app.prefs.update { it.copy(readerZoom = z) } }
+        val paged = content is ViewPager2
+        app.scope.launch { app.prefs.update { if (paged) it.copy(pagedZoom = z) else it.copy(readerZoom = z) } }
     }
 
     private fun zoomBy(step: Float?) {
-        val frame = content as? ZoomFrame ?: return
-        frame.zoomTo(if (step == null) 1f else Math.round((frame.scale + step) * 10) / 10f)
-        zoomed(frame.scale)
+        val frame = content as? ZoomFrame
+        val adapter = pages
+        if (frame != null) {
+            frame.zoomTo(if (step == null) 1f else Math.round((frame.scale + step) * 10) / 10f)
+            zoomed(frame.scale)
+        } else if (adapter != null) {
+            adapter.zoomTo(if (step == null) 1f else Math.round((adapter.zoom + step * 2.5f) * 10) / 10f)
+            zoomed(adapter.zoom)
+        }
     }
 
     /** Goes to a page chosen on the slider. */

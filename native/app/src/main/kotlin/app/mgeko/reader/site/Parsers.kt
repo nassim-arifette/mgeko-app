@@ -229,8 +229,31 @@ private fun parseChapters(doc: Document): List<Chapter> {
             viewed = eye?.let { !it.hasClass("fa-eye-slash") },
         )
     }
-    out.sortByDescending { it.order }
-    return out
+    return inReadingOrder(out)
+}
+
+/** Number of a chapter from its id (`…-chapter-45-eng-li`, `…-chapter-45-5-eng-li` for 45.5), or null. */
+fun chapterNumberOf(chapterId: String): Double? {
+    val m = Regex("-chapter-(\\d+)(?:-(\\d+))?(?=-|$)").findAll(chapterId).lastOrNull() ?: return null
+    val part = m.groupValues[2]
+    return (if (part.isNotEmpty() && part.length <= 2) "${m.groupValues[1]}.$part" else m.groupValues[1]).toDoubleOrNull()
+}
+
+/**
+ * Newest first by chapter number. The site lists chapters by upload, so one uploaded late (6 after 7) shows out of place;
+ * a chapter without a number stays next to the one uploaded just before it.
+ */
+fun inReadingOrder(chapters: List<Chapter>): List<Chapter> {
+    val byUpload = chapters.sortedBy { it.order }
+    var last = -1.0
+    val numbered = byUpload.map { c -> (chapterNumberOf(c.id) ?: last).also { last = it } to c }
+    return numbered.sortedBy { it.first }.map { it.second }.asReversed()
+}
+
+/** The chapters before and after `id` in reading order, or null when `id` is not listed. */
+fun neighbours(chapters: List<Chapter>, id: String): Pair<String?, String?>? {
+    val i = chapters.indexOfFirst { it.id == id }
+    return if (i < 0) null else chapters.getOrNull(i + 1)?.id to chapters.getOrNull(i - 1)?.id
 }
 
 private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
