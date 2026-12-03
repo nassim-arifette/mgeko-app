@@ -20,7 +20,7 @@ export function homeView({ el }: Ctx) {
       <div class="brand"><span class="logo">M</span><span>Mgeko</span></div>
       <div class="row-btns">
         ${s.loggedIn ? `<a class="icon-btn" id="bell" href="#/notifications" aria-label="Notifications">${icon('bell')}</a>` : ''}
-        <a class="icon-btn avatar ${s.loggedIn ? 'on' : ''}" href="#/account" aria-label="Account & settings">${
+        <a class="icon-btn avatar ${s.loggedIn ? 'on' : ''}" href="#/account" aria-label="Settings">${
           s.loggedIn && s.user ? `<b>${esc(s.user.slice(0, 1).toUpperCase())}</b>` : icon('user')
         }</a>
       </div>

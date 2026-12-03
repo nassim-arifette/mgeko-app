@@ -20,16 +20,13 @@ export function accountView({ el }: Ctx) {
     const s = currentSession();
     const st = store.settings();
     el.innerHTML = `
-      <header class="topbar"><button class="icon-btn" id="back" aria-label="Back">${icon('back')}</button><h1>Account & settings</h1></header>
+      <header class="topbar"><button class="icon-btn" id="back" aria-label="Back">${icon('back')}</button><h1>Settings</h1></header>
       <section class="panel">
         ${
           s.loggedIn
             ? `<div class="profile"><span class="avatar big on"><b>${esc((s.user ?? '?').slice(0, 1).toUpperCase())}</b></span>
-                <div><div class="row-title">${esc(s.user)}</div><div class="row-sub">Signed in to mgeko.cc</div></div></div>
-               <p class="muted small">Favorites added in the app are also saved to your account. You can import your existing bookmarks from the Library.</p>
-               <div class="stack"><a class="btn" href="#/notifications">${icon('bell')} Notifications</a>
-               <a class="btn" href="#/library">${icon('library')} Open library</a>
-               <button class="btn danger ghost" id="logout">${icon('logout')} Sign out</button></div>`
+                <div class="row-title">${esc(s.user)}</div>
+                <button class="btn danger ghost" id="logout">Sign out</button></div>`
             : `<div class="seg wide" id="mode"><button data-m="login" class="${mode === 'login' ? 'on' : ''}">Sign in</button><button data-m="signup" class="${mode === 'signup' ? 'on' : ''}">Create account</button></div>
                <form id="auth" class="form" autocomplete="on">
                  <label>Username<input name="user" required autocomplete="username" autocapitalize="off" spellcheck="false"></label>
@@ -37,8 +34,7 @@ export function accountView({ el }: Ctx) {
                  <label>Password<input name="pass" type="password" required ${mode === 'signup' ? 'minlength="8"' : ''} autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}"></label>
                  <p class="form-error" id="err" hidden></p>
                  <button class="btn primary" type="submit" id="submit">${mode === 'login' ? 'Sign in' : 'Create account'}</button>
-               </form>
-               <p class="muted small">Optional: without an account, your library, history and downloads stay on your phone.</p>`
+               </form>`
         }
       </section>
 
@@ -49,18 +45,18 @@ export function accountView({ el }: Ctx) {
         prof
           ? `<form class="form" id="acct">
                <label>Email<input name="email" type="email" required autocomplete="email" value="${esc(prof.email)}"></label>
-               <label>New password <small class="muted">leave empty to keep the current one</small><input name="pass" type="password" minlength="8" autocomplete="new-password"></label>
+               <label>New password<input name="pass" type="password" minlength="8" autocomplete="new-password" placeholder="Unchanged"></label>
                <label>Confirm new password<input name="pass2" type="password" autocomplete="new-password"></label>
-               <button class="btn primary" type="submit">Save email & password</button>
+               <button class="btn primary" type="submit">Save</button>
              </form>
              <hr class="sep">
              ${
                prof.commentName === null
-                 ? `<p class="muted small">Your comment profile (display name and avatar) is created by mgeko when you post your first comment.</p>`
+                 ? `<p class="muted small">Your comment name and avatar can be set after your first comment.</p>`
                  : `<div class="profile"><img class="avatar big" id="avImg" src="${esc(prof.avatar)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
                     <label class="btn" for="avFile">${icon('edit')} Change avatar</label><input type="file" id="avFile" accept="image/*" hidden></div>
-                    <form class="form" id="cname"><label>Name shown on comments<input name="name" required maxlength="40" value="${esc(prof.commentName)}"></label>
-                    <button class="btn" type="submit">Save name</button></form>`
+                    <form class="form" id="cname"><label>Comment name<input name="name" required maxlength="40" value="${esc(prof.commentName)}"></label>
+                    <button class="btn" type="submit">Save</button></form>`
              }`
           : `<div class="spinner"></div>`
       }</section>`
@@ -69,59 +65,59 @@ export function accountView({ el }: Ctx) {
 
       <h2 class="panel-title">Reading</h2>
       <section class="panel list">
-        ${toggle('safeMode', 'Hide adult content', 'NSFW filter when browsing', st.safeMode)}
-        ${toggle('readerGap', 'Gap between pages', 'Visually separates pages in the reader', st.readerGap)}
-        ${select('readerMode', 'Reading mode', 'Also available from the reader', st.readerMode, [
-          ['vertical', 'Vertical scroll'],
-          ['paged-ltr', 'Page by page · left to right'],
-          ['paged-rtl', 'Page by page · right to left'],
+        ${select('readerMode', 'Reading mode', st.readerMode, [
+          ['vertical', 'Vertical'],
+          ['paged-ltr', 'Pages, left to right'],
+          ['paged-rtl', 'Pages, right to left'],
         ])}
-        ${toggle('keepScreenOn', 'Keep screen on', 'While reading', st.keepScreenOn)}
+        ${toggle('readerGap', 'Gap between pages', st.readerGap)}
+        ${toggle('keepScreenOn', 'Keep screen on', st.keepScreenOn)}
+        ${toggle('safeMode', 'Hide adult content', st.safeMode)}
       </section>
 
       <h2 class="panel-title">Downloads</h2>
       <section class="panel list">
-        ${toggle('wifiOnlyDownloads', 'Download on Wi-Fi only', 'Queued chapters wait for a Wi-Fi connection', st.wifiOnlyDownloads)}
-        ${select('downloadDir', 'Storage location', 'For new downloads; existing ones stay where they are', st.downloadDir, [
-          ['app', 'App storage (private)'],
-          ['documents', ios ? 'Files app (On My iPhone › Mgeko)' : 'Documents/Mgeko (visible in Files)'],
+        ${toggle('wifiOnlyDownloads', 'Wi-Fi only', st.wifiOnlyDownloads)}
+        ${select('downloadDir', 'Save to', st.downloadDir, [
+          ['app', 'App storage'],
+          ['documents', ios ? 'Files app' : 'Documents/Mgeko'],
         ])}
       </section>
 
-      ${
-        ios
-          ? ''
-          : `<h2 class="panel-title">Notifications</h2>
+      <h2 class="panel-title">Library</h2>
       <section class="panel list">
-        <label class="list-item toggle"><span><b>New chapter notifications</b><small>Checks your library series in the background about every 2 hours</small></span>
-          <input type="checkbox" id="notify" ${st.notifyNewChapters ? 'checked' : ''}><i class="switch"></i></label>
-      </section>`
-      }
-
-      <h2 class="panel-title">Data</h2>
-      <section class="panel list">
-        <a class="list-item" href="#/trackers"><span><b>Tracking</b><small>${
+        ${s.loggedIn ? row('a', 'href="#/notifications"', 'Account notifications') : ''}
+        ${
+          ios
+            ? ''
+            : `<label class="list-item toggle"><span><b>New chapter alerts</b><small>Checked about every 2 hours</small></span>
+          <input type="checkbox" id="notify" ${st.notifyNewChapters ? 'checked' : ''}><i class="switch"></i></label>`
+        }
+        ${row(
+          'a',
+          'href="#/trackers"',
+          'Tracking',
           connected().length
-            ? `Connected: ${connected()
+            ? connected()
                 .map((t) => t.name)
-                .join(', ')}`
-            : 'Export your progress to MyAnimeList, AniList or Kitsu'
-        }</small></span>${icon('chevronRight')}</a>
-        <button class="list-item" id="export"><span>Export backup to a file</span>${icon('chevronRight')}</button>
-        <label class="list-item" for="importFile"><span>Import a backup file</span>${icon('chevronRight')}</label>
+                .join(', ')
+            : 'MyAnimeList, AniList, Kitsu',
+        )}
+        ${row('button', 'id="export"', 'Export backup')}
+        ${row('label', 'for="importFile"', 'Import backup')}
         <input type="file" id="importFile" accept=".json,application/json" hidden>
       </section>
 
       <h2 class="panel-title">App</h2>
       <section class="panel list">
-        <button class="list-item" id="checkUpdate"><span><b>Check for updates</b><small id="updState">Installed: v${__APP_VERSION__}</small></span>${icon('chevronRight')}</button>
+        <button class="list-item" id="checkUpdate"><span><b>Check for updates</b><small id="updState">Version ${__APP_VERSION__}</small></span>${icon('chevronRight')}</button>
         ${
           android
-            ? `<label class="list-item toggle"><span><b>Check for updates at launch</b><small>Offers to download and install new versions</small></span>
+            ? `<label class="list-item toggle"><span><b>Check at launch</b></span>
           <input type="checkbox" id="autoUpdate" ${st.autoUpdate ? 'checked' : ''}><i class="switch"></i></label>`
             : ''
         }
-        <button class="list-item" id="showLog"><span><b>Error log</b><small>${getLog().length ? `${getLog().length} recorded problem${getLog().length !== 1 ? 's' : ''}` : 'No problem recorded'}</small></span>${icon('chevronRight')}</button>
+        ${row('button', 'id="showLog"', 'Error log', getLog().length ? String(getLog().length) : '')}
       </section>
       ${
         logOpen
@@ -135,7 +131,6 @@ export function accountView({ el }: Ctx) {
             }${getLog().length ? '<div class="center"><button class="btn" id="clearLog">Clear log</button></div>' : ''}</section>`
           : ''
       }
-      <p class="muted small center">Mgeko · unofficial personal app · v${__APP_VERSION__}</p>
     `;
   };
   draw();
@@ -295,12 +290,16 @@ export function accountView({ el }: Ctx) {
   });
 }
 
-function select(key: string, title: string, sub: string, value: string, options: [string, string][]) {
-  return `<label class="list-item col"><span><b>${esc(title)}</b><small>${esc(sub)}</small></span>
+function row(tag: 'a' | 'button' | 'label', attrs: string, title: string, sub = '') {
+  return `<${tag} class="list-item" ${attrs}><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${icon('chevronRight')}</${tag}>`;
+}
+
+function select(key: string, title: string, value: string, options: [string, string][]) {
+  return `<label class="list-item"><span><b>${esc(title)}</b></span>
     <select data-select="${key}">${options.map(([k, l]) => `<option value="${k}" ${k === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
 }
 
-function toggle(key: string, title: string, sub: string, on: boolean) {
-  return `<label class="list-item toggle"><span><b>${esc(title)}</b><small>${esc(sub)}</small></span>
+function toggle(key: string, title: string, on: boolean) {
+  return `<label class="list-item toggle"><span><b>${esc(title)}</b></span>
     <input type="checkbox" data-setting="${key}" ${on ? 'checked' : ''}><i class="switch"></i></label>`;
 }

@@ -20,7 +20,7 @@ export class HttpError extends Error {
       status === 403 || status === 429 || status === 503
         ? `mgeko refused the request (${status}), probably its anti-bot protection. Wait a moment and try again.`
         : status === 401
-          ? 'Your session expired: sign in again in Account & settings.'
+          ? 'Your session expired: sign in again in Settings.'
           : status === 404
             ? 'This page no longer exists on mgeko.'
             : status >= 500
