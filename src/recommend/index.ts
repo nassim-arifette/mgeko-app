@@ -1,7 +1,9 @@
-import { browse, manga, parseManga, siteRecommendations, type MangaCard, type MangaDetail } from '../api';
+import { browse, manga, parseManga, siteRecommendations, suggest, type MangaCard, type MangaDetail } from '../api';
 import { expiredAt, getText } from '../http';
 import { lsGet, lsSet, LS } from '../storage';
 import * as store from '../store';
+import { trackerState } from '../trackers';
+import { lookupExternal, seedNames } from './anilist';
 import { RecommendCache } from './cache';
 import * as engine from './engine';
 import type { Context, SeriesMeta, UserEntry } from './engine';
@@ -25,9 +27,11 @@ function context(): Context {
     memory: cache,
     sources: {
       browse: (feature, sort) => browse({ include_genres: [feature], sort, safe_mode: safe }),
+      suggest,
       // Only the series page: the chapter list is not needed, and it stays out of the offline copies.
       detail: async (slug) => metaOf(store.cachedDetail(slug) ?? parseManga(slug, await getText(`/manga/${slug}/`, { fresh: true }))),
       sitePicks: siteRecommendations,
+      external: lookupExternal,
     },
   };
 }
@@ -48,11 +52,18 @@ export function rememberRating(slug: string, stars: number) {
   lsSet(LS.ratings, { ...ratings(), [slug]: stars });
 }
 
+function externalId(slug: string): number | undefined {
+  const link = trackerState().links[slug]?.anilist;
+  const id = link && typeof link === 'object' ? Number(link.id) : NaN;
+  return Number.isFinite(id) && id > 0 ? id : undefined;
+}
+
 /** Series close to this one, best first: see `engine.similar`. */
 export async function similarTo(d: MangaDetail, limit = 18): Promise<MangaCard[]> {
   await cache.ready();
   rememberGenres(d);
-  return engine.similar(context(), { slug: d.slug, id: d.id, genres: d.genres }, limit);
+  const [title, ...alt] = seedNames(d.title, d.altTitle);
+  return engine.similar(context(), { slug: d.slug, id: d.id, title, alt, genres: d.genres, externalId: externalId(d.slug) }, limit);
 }
 
 /** Everything the user bookmarked, read or rated. */
@@ -62,7 +73,11 @@ function userEntries(): UserEntry[] {
   const lib = store.library();
   const hist = new Map(store.history().map((h) => [h.slug, h]));
   const slugs = new Set([...Object.keys(lib), ...hist.keys(), ...Object.keys(rated)]);
-  return [...slugs].map((slug) => ({ slug, genres: genres[slug] ?? [], bookmarked: slug in lib, read: store.readSet(slug).size, stars: rated[slug] }));
+  return [...slugs].map((slug) => {
+    const detail = store.cachedDetail(slug);
+    const [title, ...alt] = seedNames(lib[slug]?.title ?? hist.get(slug)?.title ?? detail?.title ?? '', detail?.altTitle ?? '');
+    return { slug, title: title ?? '', alt, externalId: externalId(slug), genres: genres[slug] ?? [], bookmarked: slug in lib, read: store.readSet(slug).size, stars: rated[slug] };
+  });
 }
 
 /** Learns the genres of bookmarked or recently read series that were never opened since this feature exists. */
@@ -108,5 +123,5 @@ const label = (feature: string) => feature.charAt(0).toUpperCase() + feature.sli
 
 /** The genres and tags the picks are based on, strongest first. */
 export function topTastes(n = 3): string[] {
-  return engine.topTastes(engine.taste(userEntries()), n).map(label);
+  return engine.topTastes(engine.taste(context(), userEntries()), n).map(label);
 }

@@ -44,6 +44,16 @@ export function estimateVotes(views: number | undefined): number {
   return Math.max(1, Math.min(MAX_ESTIMATED_VOTES, views / VIEWS_PER_VOTE));
 }
 
+/** Stars equivalent to an AniList mean score (0 to 100): 70 is an average series, 85 an excellent one. */
+export function externalStars(score: number): number {
+  return Math.max(1, Math.min(5, PRIOR_RATING + ((score - 70) / 10) * 0.5));
+}
+
+/** Votes an AniList score is worth next to the site's own: it grows with the readers there and never dominates a well-voted site rating. */
+export function externalVotes(popularity: number | undefined): number {
+  return Math.max(5, Math.min(60, (popularity ?? 0) / 300));
+}
+
 export interface RatingInput {
   /** Site rating, 0 to 5. */
   rating?: number;
@@ -51,6 +61,9 @@ export interface RatingInput {
   votes?: number;
   /** All-time views, to estimate the votes otherwise. */
   views?: number;
+  /** AniList mean score (0 to 100) and number of readers. */
+  externalScore?: number;
+  externalPopularity?: number;
 }
 
 /**
@@ -63,6 +76,11 @@ export function weightedRating(r: RatingInput): number {
   if (r.rating !== undefined && r.rating > 0) {
     const votes = r.votes !== undefined && r.votes >= 0 ? r.votes : estimateVotes(r.views);
     sum += r.rating * votes;
+    n += votes;
+  }
+  if (r.externalScore) {
+    const votes = externalVotes(r.externalPopularity);
+    sum += externalStars(r.externalScore) * votes;
     n += votes;
   }
   return sum / n;
@@ -83,9 +101,88 @@ export function rarity(total: number | undefined): number {
 
 const importance = (feature: string, totals: Record<string, number>) => rarity(totals[feature]) * (isFormat(feature) ? 0.3 : 1);
 
-/** What a series is about: its genres and tags on the site, each with weight 1. */
-export function seriesFeatures(siteGenres: string[]): Weights {
-  return Object.fromEntries(featuresOf(siteGenres).map((f) => [f, 1]));
+/** AniList genres and tags -> the names the site uses. Tags that are not listed are ignored. */
+const EXTERNAL_TAGS: Record<string, string[]> = {
+  action: ['action'],
+  adventure: ['adventure'],
+  comedy: ['comedy'],
+  drama: ['drama'],
+  fantasy: ['fantasy'],
+  horror: ['horror'],
+  mystery: ['mystery'],
+  psychological: ['psychological'],
+  romance: ['romance'],
+  'sci-fi': ['sci fi'],
+  'slice of life': ['slice of life'],
+  sports: ['sports'],
+  supernatural: ['supernatural'],
+  thriller: ['thriller'],
+  mecha: ['mecha'],
+  wuxia: ['murim', 'wuxia'],
+  cultivation: ['cultivation'],
+  'martial arts': ['martial arts'],
+  'age regression': ['regression'],
+  'time loop': ['regression'],
+  'time manipulation': ['time travel'],
+  reincarnation: ['reincarnation'],
+  isekai: ['isekai'],
+  revenge: ['revenge'],
+  dungeon: ['dungeon'],
+  villainess: ['villainess'],
+  'video games': ['video games', 'game'],
+  'virtual world': ['virtual reality'],
+  magic: ['magic'],
+  demons: ['demons'],
+  'super power': ['super power'],
+  'post-apocalyptic': ['post-apocalyptic'],
+  survival: ['survival'],
+  'urban fantasy': ['urban fantasy'],
+  school: ['school life'],
+  necromancy: ['necromancer'],
+  military: ['military'],
+  zombie: ['zombie'],
+  vampire: ['vampire'],
+  ghost: ['ghost'],
+  gore: ['gore'],
+  crime: ['crime'],
+  delinquents: ['delinquents'],
+  tragedy: ['tragedy'],
+  historical: ['historical'],
+  food: ['cooking'],
+  medicine: ['medical'],
+  'female harem': ['harem'],
+  'male harem': ['harem'],
+  work: ['office workers'],
+  'office lady': ['office workers'],
+  shounen: ['shounen'],
+  shoujo: ['shoujo'],
+  seinen: ['seinen'],
+  josei: ['josei'],
+};
+
+export interface ExternalTag {
+  name: string;
+  /** 0 to 100: how much the tag applies to the series. */
+  rank: number;
+  spoiler?: boolean;
+}
+
+/** Site genres and tags an AniList entry stands for, weighted 0 to 1. Weak (rank under 50) and spoiler tags are left out. */
+export function externalFeatures(genres: string[], tags: ExternalTag[]): Weights {
+  const out: Weights = {};
+  const add = (name: string, w: number) => {
+    for (const f of EXTERNAL_TAGS[featureKey(name)] ?? []) out[f] = Math.max(out[f] ?? 0, w);
+  };
+  for (const g of genres) add(g, 1);
+  for (const t of tags) if (!t.spoiler && t.rank >= 50) add(t.name, t.rank / 100);
+  return out;
+}
+
+/** What a series is about: its genres and tags on the site (weight 1), completed by the ones known from AniList. */
+export function seriesFeatures(siteGenres: string[], external: Weights = {}): Weights {
+  const out: Weights = { ...external };
+  for (const f of featuresOf(siteGenres)) out[f] = 1;
+  return out;
 }
 
 // ---- Taste ------------------------------------------------------------------
@@ -138,6 +235,8 @@ export interface Candidate extends RatingInput {
   slug: string;
   /** Genres and tags known so far: the lists it was found in, or all of them once its page was seen. */
   features: string[];
+  /** 0 to 1: how strongly readers of the user's series recommend it on AniList. */
+  external?: number;
   /** Times it was recommended for this series on the site. */
   sitePicks?: number;
 }
@@ -171,11 +270,12 @@ export function match(features: string[], profile: Weights, totals: Record<strin
 const popularity = (views: number | undefined) => (views && views > 0 ? Math.max(0, Math.min(1, (Math.log10(views) - 4) / 3.3)) : 0);
 
 /**
- * Score of a candidate: how close it is to the profile (shared genres and tags, recommendations on the site), multiplied by its rating. With the same closeness, a 4.7 scores about 60% more than a 3.9.
+ * Score of a candidate: how close it is to the profile (shared genres and tags, recommendations by readers on AniList
+ * and on the site), multiplied by its rating. With the same closeness, a 4.7 scores about 60% more than a 3.9.
  */
 export function scoreCandidate(c: Candidate, profile: Weights, totals: Record<string, number>): Scored {
   const picks = c.sitePicks ? 0.5 + 0.1 * Math.min(5, c.sitePicks) : 0;
-  const relevance = match(c.features, profile, totals) + picks;
+  const relevance = match(c.features, profile, totals) + 0.8 * (c.external ?? 0) + picks;
   const stars = weightedRating(c);
   const score = relevance * (0.3 + 0.7 * quality(stars)) * (1 + 0.08 * popularity(c.views));
   return { slug: c.slug, score, relevance, stars };
@@ -187,4 +287,19 @@ export function rankCandidates(candidates: Candidate[], profile: Weights, totals
     .map((c) => scoreCandidate(c, profile, totals))
     .filter((s) => s.score > 0)
     .sort((a, b) => b.score - a.score || b.stars - a.stars || a.slug.localeCompare(b.slug));
+}
+
+/** 0 to 1 from the votes of an AniList recommendation: 20 votes is a solid one. */
+export function recommendationStrength(votes: number): number {
+  return votes > 0 ? votes / (votes + 20) : 0;
+}
+
+/** Combines the recommendations from several of the user's series: each counts by how much the user likes its source. */
+export function combineExternal(parts: { weight: number; strength: number }[]): number {
+  const top = Math.max(0, ...parts.map((p) => p.weight));
+  if (!top) return 0;
+  return Math.min(
+    1,
+    parts.reduce((a, p) => a + (Math.max(0, p.weight) / top) * p.strength, 0),
+  );
 }
