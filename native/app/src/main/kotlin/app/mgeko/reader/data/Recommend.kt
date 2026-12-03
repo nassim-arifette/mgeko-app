@@ -85,7 +85,7 @@ object Scoring {
 }
 
 /** "For you": series close to what the user bookmarked and read, ranked by other readers' ratings. */
-class Recommender(private val db: Db, private val site: SiteApi, private val prefs: Prefs) {
+class Recommender(private val db: Db, private val site: SiteApi, private val prefs: Prefs, private val aniList: AniListRecs? = null) {
     private var cached: Triple<String, Long, List<MangaCard>>? = null
 
     suspend fun forYou(limit: Int = 18): List<MangaCard> = coroutineScope {
@@ -100,12 +100,18 @@ class Recommender(private val db: Db, private val site: SiteApi, private val pre
         // Taste: genres and tags of the most recent series, read from their (cached) pages.
         val bookmarked = library.associateBy { it.slug }
         val recent = (history.sortedByDescending { it.updatedAt }.map { it.slug } + library.sortedByDescending { it.addedAt }.map { it.slug }).distinct().take(MAX_PROFILE)
-        val profile = Scoring.taste(recent.map { slug ->
+        val details = recent.map { slug ->
             async {
                 val d = runCatching { site.manga(slug) }.getOrNull() ?: return@async null
-                Scoring.features(d.genres) to Scoring.seriesWeight(slug in bookmarked, db.read().of(slug).size)
+                d to (Scoring.features(d.genres) to Scoring.seriesWeight(slug in bookmarked, db.read().of(slug).size))
             }
-        }.awaitAll().filterNotNull())
+        }.awaitAll().filterNotNull()
+        val profile = Scoring.taste(details.map { it.second })
+        // What AniList readers recommend after the series that count most for the user.
+        val readers = async {
+            details.sortedByDescending { it.second.second }.take(MAX_SEEDS).map { (d, _) -> async { aniList?.of(d.slug, d.title, d.altTitle).orEmpty() } }
+                .awaitAll().flatten().filter { it.slug !in known }.distinctBy { it.slug }
+        }
         val totals = HashMap<String, Int>()
         val queries = Scoring.queries(profile, totals, MAX_QUERIES)
 
@@ -118,17 +124,23 @@ class Recommender(private val db: Db, private val site: SiteApi, private val pre
                 totals[f] = page.total
                 for (m in page.items) if (m.slug !in known) pool.getOrPut(m.slug) { Cand(m) }.features += f
             }
-        val list = pool.values.map { c ->
+        val scored = pool.values.map { c ->
             val views = Scoring.views(c.card.views)
             c.card to Scoring.score(Scoring.match(c.features, profile, totals), Scoring.weightedRating(c.card.rating, null, views), views)
-        }.filter { it.second > 0 }.sortedWith(compareByDescending<Pair<MangaCard, Double>> { it.second }.thenBy { it.first.slug }).take(limit).map { it.first }
+        }.filter { it.second > 0 }
+        // A reader recommendation counts as much as the best genre match, then its own rating decides.
+        val top = pool.values.maxOfOrNull { Scoring.match(it.features, profile, totals) } ?: 1.0
+        val extra = readers.await().filter { it.slug !in pool }.map { it to Scoring.score(top, Scoring.weightedRating(it.rating, VOUCHED, null), null) }
+        val boosted = readers.await().mapTo(HashSet()) { it.slug }
+        val list = (scored.map { (c, s) -> c to if (c.slug in boosted) s + Scoring.score(top, Scoring.weightedRating(c.rating, VOUCHED, null), null) else s } + extra)
+            .sortedWith(compareByDescending<Pair<MangaCard, Double>> { it.second }.thenBy { it.first.slug }).take(limit).map { it.first }
         cached = Triple(stamp, System.currentTimeMillis(), list)
         list
     }
 
     private val similarCache = HashMap<String, Pair<Long, List<MangaCard>>>()
 
-    /** "Similar": the site's own picks first, then series sharing the most genres and tags, ranked by readers' ratings. */
+    /** "Similar": what AniList readers recommend, the site's own picks, then series sharing the most genres and tags, ranked by readers' ratings. */
     suspend fun similar(d: MangaDetail, limit: Int = 14): List<MangaCard> = coroutineScope {
         val safe = prefs.settings.value.safeMode
         val key = d.slug + safe
@@ -148,7 +160,8 @@ class Recommender(private val db: Db, private val site: SiteApi, private val pre
             val views = Scoring.views(card.views)
             card to Scoring.score(Scoring.match(features, profile, totals), Scoring.weightedRating(card.rating, null, views), views)
         }.filter { it.second > 0 }.sortedWith(compareByDescending<Pair<MangaCard, Double>> { it.second }.thenBy { it.first.slug }).map { it.first }
-        val list = (picks.await() + ranked).filter { it.slug != d.slug }.distinctBy { it.slug }.take(limit)
+        val readers = aniList?.of(d.slug, d.title, d.altTitle).orEmpty()
+        val list = (readers + picks.await() + ranked).filter { it.slug != d.slug }.distinctBy { it.slug }.take(limit)
         if (list.isNotEmpty()) similarCache[key] = System.currentTimeMillis() to list
         list
     }
@@ -157,5 +170,8 @@ class Recommender(private val db: Db, private val site: SiteApi, private val pre
         const val TTL = 6 * 3600_000L
         const val MAX_PROFILE = 12
         const val MAX_QUERIES = 5
+        const val MAX_SEEDS = 4
+        /** Votes a series recommended by AniList readers is counted with: its rating is not pulled toward the average. */
+        const val VOUCHED = 300.0
     }
 }

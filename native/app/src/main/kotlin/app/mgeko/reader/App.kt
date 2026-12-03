@@ -42,7 +42,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val comments by lazy { app.mgeko.reader.site.Comments(http) }
     val downloads by lazy { app.mgeko.reader.data.Downloads(this, db, prefs) }
     val updater by lazy { app.mgeko.reader.data.Updater(this, client) }
-    val recommender by lazy { app.mgeko.reader.data.Recommender(db, site, prefs) }
+    val recommender by lazy { app.mgeko.reader.data.Recommender(db, site, prefs, app.mgeko.reader.data.AniListRecs(client, site)) }
     val trackers by lazy { app.mgeko.reader.data.Trackers(db, site, client, java.io.File(filesDir, "tracker-links.json")) }
     val repo by lazy { app.mgeko.reader.data.Repo(db, site, prefs) }
 
