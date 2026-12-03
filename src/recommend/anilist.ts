@@ -108,12 +108,10 @@ export function parseLookup(seeds: SeedRef[], data: Record<string, { media?: Med
   });
 }
 
-/**
- * Looks the series up on AniList in one request, without an account. `null` = AniList does not know the series.
- * Throws when AniList cannot be reached or refuses (rate limit): the caller then goes on without it.
- */
-export async function lookupExternal(seeds: SeedRef[]): Promise<(External | null)[]> {
-  if (!seeds.length) return [];
+/** Series per request: AniList refuses a query costing more than 500, and each series looked up by title costs 27. */
+export const BATCH = 10;
+
+async function lookupBatch(seeds: SeedRef[]): Promise<(External | null)[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('AniList did not answer in time')), TIMEOUT)));
   try {
@@ -126,4 +124,17 @@ export async function lookupExternal(seeds: SeedRef[]): Promise<(External | null
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Looks the series up on AniList, without an account, in requests of `BATCH` series. `null` = AniList does not know
+ * the series, `undefined` = its request failed. Throws when every request failed: the caller then goes on without it.
+ */
+export async function lookupExternal(seeds: SeedRef[]): Promise<(External | null | undefined)[]> {
+  if (!seeds.length) return [];
+  const batches: SeedRef[][] = [];
+  for (let i = 0; i < seeds.length; i += BATCH) batches.push(seeds.slice(i, i + BATCH));
+  const results = await Promise.allSettled(batches.map(lookupBatch));
+  if (results.every((r) => r.status === 'rejected')) throw (results[0] as PromiseRejectedResult).reason;
+  return results.flatMap((r, i) => (r.status === 'fulfilled' ? r.value : batches[i].map(() => undefined)));
 }
