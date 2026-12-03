@@ -354,7 +354,8 @@ describe('engine', () => {
 
   it('only maps a recommendation to a series with the same title', () => {
     const results = [{ slug: 'a', title: 'Solo Leveling: Ragnarok', cover: '' }];
-    expect(pickSuggestion(['Solo Leveling'], 'Solo', [...results, { slug: 'b', title: 'Solo Farming', cover: '' }])).toBeUndefined();
-    expect(pickSuggestion(['Solo Leveling', 'Solo Leveling: Ragnarok'], 'Solo Leveling', results)?.slug).toBe('a');
+    expect(pickSuggestion(['Solo Leveling'], results)).toBeUndefined();
+    expect(pickSuggestion(['Solo Leveling', 'Solo Leveling: Ragnarok'], results)?.slug).toBe('a');
+    expect(pickSuggestion(['Solo Leveling'], [{ slug: 'b', title: 'Solo Leveling (Official)', cover: '' }])?.slug).toBe('b');
   });
 });

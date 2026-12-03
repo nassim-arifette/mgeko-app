@@ -1,6 +1,6 @@
 import type { MangaCard } from '../api/shared';
 import { fold } from '../trackers/core';
-import type { External, ExternalRec, SeedRef } from './anilist';
+import { plainTitle, type External, type ExternalRec, type SeedRef } from './anilist';
 import {
   combineExternal,
   featuresOf,
@@ -88,10 +88,10 @@ export interface UserEntry extends SeedRef {
   stars?: number;
 }
 
-/** The series the term was about: the result with one of the names, or the only result of a long enough term. */
-export function pickSuggestion(names: string[], term: string, results: MangaCard[]): MangaCard | undefined {
+/** The series the term was about: the result with exactly one of the names. A near match is refused: it would give another series these votes. */
+export function pickSuggestion(names: string[], results: MangaCard[]): MangaCard | undefined {
   const wanted = new Set(names.map(fold).filter(Boolean));
-  return results.find((r) => wanted.has(fold(r.title))) ?? (results.length === 1 && term.length >= 8 ? results[0] : undefined);
+  return results.find((r) => wanted.has(fold(r.title)) || wanted.has(fold(plainTitle(r.title))));
 }
 
 interface Entry {
@@ -155,7 +155,7 @@ async function resolveSlug(ctx: Context, rec: ExternalRec): Promise<string | nul
   } catch {
     return undefined;
   }
-  const hit = pickSuggestion(rec.names, term, results);
+  const hit = pickSuggestion(rec.names, results);
   ctx.memory.saveSlugOf(rec.id, hit?.slug ?? null);
   if (hit && !ctx.memory.meta(hit.slug)) ctx.memory.saveMeta(hit.slug, { title: hit.title, cover: hit.cover, rating: hit.rating });
   return hit?.slug ?? null;

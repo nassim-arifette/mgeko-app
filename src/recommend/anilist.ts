@@ -57,9 +57,12 @@ export function mediaNames(m: Media): string[] {
   return [...new Set(all)].slice(0, MAX_NAMES);
 }
 
+/** A title of the site without its own "(Official)" kind of suffix. */
+export const plainTitle = (title: string) => title.replace(/\s*\((official|reuploaded|original translation)\)\s*$/i, '');
+
 /** Names a series of the site may have on AniList: its title, without the site's own "(Official)" kind of suffix, and each of its alternative titles. */
 export function seedNames(title: string, altTitle: string): string[] {
-  return [title.replace(/\s*\((official|reuploaded|original translation)\)\s*$/i, ''), ...altTitle.split(/\s*[;,/|]\s+|\s+[;/|]\s*/)].map((s) => s.trim()).filter(Boolean);
+  return [plainTitle(title), ...altTitle.split(/\s*[;,/|]\s+|\s+[;/|]\s*/)].map((s) => s.trim()).filter(Boolean);
 }
 
 /** The search result that is the wanted series: one of its names is exactly one of ours. The most read wins when several are. */
