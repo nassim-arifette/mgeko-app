@@ -1,5 +1,5 @@
 import { browse, manga, parseManga, siteRecommendations, suggest, type MangaCard, type MangaDetail } from '../api';
-import { getText } from '../http';
+import { expiredAt, getText } from '../http';
 import { lsGet, lsSet, LS } from '../storage';
 import * as store from '../store';
 import { trackerState } from '../trackers';
@@ -113,7 +113,7 @@ export async function forYou(limit = 18): Promise<MangaCard[]> {
     limit,
     entries.map((e) => [e.slug, e.bookmarked, Math.floor(Math.min(40, e.read) / 10), e.stars ?? 0, e.genres.length]).sort(),
   ]);
-  if (lastForYou && lastForYou.key === key && Date.now() - lastForYou.at < FOR_YOU_TTL) return lastForYou.items;
+  if (lastForYou && lastForYou.key === key && lastForYou.at > expiredAt() && Date.now() - lastForYou.at < FOR_YOU_TTL) return lastForYou.items;
   const items = await engine.forYou(context(), entries, exclude, limit);
   if (items.length) lastForYou = { key, at: Date.now(), items };
   return items;

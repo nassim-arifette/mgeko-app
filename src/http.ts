@@ -216,6 +216,9 @@ export function expire() {
   expiredBefore = Date.now();
 }
 
+/** When the user last asked for a refresh (0 = never): what was computed from older responses is due again. */
+export const expiredAt = () => expiredBefore;
+
 /** Forgets the cached responses, in memory and on disk, of every path starting with `prefix` (all of them by default). */
 export function invalidate(prefix = '') {
   for (const k of [...mem.keys()]) if (k.startsWith(prefix)) dropMem(k);
