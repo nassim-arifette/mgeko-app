@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
                     NavigationBar {
                         for ((id, label) in tabs) NavigationBarItem(
                             selected = route == id,
-                            onClick = { nav.navigate(id) { popUpTo("home") { saveState = true }; launchSingleTop = true; restoreState = true } },
+                            onClick = { nav.navigate(id) { popUpTo("home"); launchSingleTop = true } },
                             icon = {
                                 Icon(
                                     when (id) {

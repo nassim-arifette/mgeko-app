@@ -38,6 +38,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.Manifest
+import androidx.compose.foundation.layout.FlowRow
+import android.app.Activity
+import android.content.Intent
+import app.mgeko.reader.SiteLoginActivity
 import android.os.Build
 import app.mgeko.reader.App
 import app.mgeko.reader.BuildConfig
@@ -101,11 +105,11 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Group("Account")
         if (user != null) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(user!!, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+            Text(user!!, Modifier.padding(horizontal = 16.dp), fontWeight = FontWeight.Medium)
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = { run { "${app.repo.importBookmarks()} new series added from your bookmarks." } }) { Text("Import bookmarks") }
-                OutlinedButton(enabled = !busy, onClick = { run { app.site.logout(); app.prefs.setUser(null); "Signed out." } }) { Text("Sign out") }
                 OutlinedButton(onClick = onNotifications) { Text("Notifications") }
+                OutlinedButton(enabled = !busy, onClick = { run { app.site.logout(); app.prefs.setUser(null); "Signed out." } }) { Text("Sign out") }
             }
         } else {
             var name by rememberSaveable { mutableStateOf("") }
@@ -116,6 +120,10 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                     pass, { pass = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
                 )
+                val siteLogin = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+                    if (r.resultCode == Activity.RESULT_OK) run { "Signed in. ${app.repo.importBookmarks()} series added from your bookmarks." }
+                }
+                OutlinedButton(enabled = !busy, onClick = { siteLogin.launch(Intent(app, SiteLoginActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("Use a saved password") }
                 Button(enabled = !busy && name.isNotBlank() && pass.isNotEmpty(), onClick = {
                     run {
                         val session = app.site.login(name.trim(), pass)
