@@ -1,0 +1,190 @@
+package app.mgeko.reader.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.mgeko.reader.App
+import app.mgeko.reader.site.BrowseFilters
+import app.mgeko.reader.site.Catalogue
+import app.mgeko.reader.site.MangaCard
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private fun message(e: Throwable) = e.message ?: "Something went wrong."
+
+@Composable
+private fun Section(title: String) = Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(start = 12.dp, top = 18.dp, bottom = 8.dp))
+
+@Composable
+fun HomeScreen(app: App, onManga: (String) -> Unit) {
+    data class Home(val popular: List<MangaCard>, val latest: List<MangaCard>)
+    var state by remember { mutableStateOf<Load<Home>>(Load.Busy) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(attempt) {
+        state = try {
+            coroutineScope {
+                val popular = async { app.site.mostViewed("1w") }
+                val latest = async { app.site.browse(BrowseFilters(safeMode = app.prefs.settings.value.safeMode)).items }
+                Load.Ok(Home(popular.await(), latest.await()))
+            }
+        } catch (e: Exception) {
+            if (state is Load.Ok) state else Load.Failed(message(e))
+        }
+        refreshing = false
+    }
+    LoadBox(state, { state = Load.Busy; attempt++ }) { home ->
+        PullToRefreshBox(refreshing, { refreshing = true; app.http.expire(); attempt++ }) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                item { Section("Popular this week") }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(home.popular, key = { it.slug }) { m -> Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, m.latest) { onManga(m.slug) } } }
+                    }
+                }
+                item { Section("Latest updates") }
+                items(home.latest, key = { it.slug }) { m ->
+                    Row(Modifier.fillMaxWidth().clickable { onManga(m.slug) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(m.cover, Modifier.width(56.dp))
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(m.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                            Text(listOfNotNull(m.rating?.let { "★ $it" }, m.views).joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BrowseScreen(app: App, onManga: (String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf("latest") }
+    var items by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
+    var page by remember { mutableIntStateOf(0) }
+    var pages by remember { mutableIntStateOf(1) }
+    var state by remember { mutableStateOf<Load<Unit>>(Load.Busy) }
+    var more by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val grid = rememberLazyGridState()
+    fun filters() = BrowseFilters(q = query.trim(), sort = sort, safeMode = app.prefs.settings.value.safeMode)
+
+    LaunchedEffect(query, sort) {
+        if (query.isNotEmpty()) delay(350)
+        state = Load.Busy
+        state = try {
+            val r = app.site.browse(filters(), 1)
+            items = r.items
+            page = 1
+            pages = r.numPages
+            Load.Ok(Unit)
+        } catch (e: Exception) {
+            Load.Failed(message(e))
+        }
+    }
+    val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 9 } }
+    LaunchedEffect(nearEnd, page) {
+        if (!nearEnd || more || page == 0 || page >= pages) return@LaunchedEffect
+        more = true
+        runCatching { app.site.browse(filters(), page + 1) }.onSuccess { r ->
+            val have = items.mapTo(HashSet()) { it.slug }
+            items = items + r.items.filter { it.slug !in have }
+            page++
+        }
+        more = false
+    }
+    Column {
+        OutlinedTextField(query, { query = it }, placeholder = { Text("Search series") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(Catalogue.SORTS) { (id, label) -> FilterChip(sort == id, { sort = id; scope.launch { grid.scrollToItem(0) } }, { Text(label) }) }
+        }
+        LoadBox(state, { query = query.trim() + " " }) {
+            MangaGrid(state = grid) {
+                items(items, key = { it.slug }) { m -> MangaTile(m.title, m.cover, m.latest ?: m.rating?.let { "★ $it" }, m.badge) { onManga(m.slug) } }
+                if (items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No series found.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(app: App, onManga: (String) -> Unit) {
+    val entries by app.db.library().watch().collectAsState(emptyList())
+    val read by app.db.read().watchAll().collectAsState(emptyList())
+    var query by rememberSaveable { mutableStateOf("") }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val readIds = remember(read) { read.mapTo(HashSet()) { it.chapterId } }
+    val shown = remember(entries, query, readIds) {
+        entries.filter { it.title.contains(query.trim(), ignoreCase = true) }
+            .sortedWith(compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestOrder ?: 0 })
+    }
+    PullToRefreshBox(refreshing, { refreshing = true; scope.launch { runCatching { app.repo.refreshLibrary() }; refreshing = false } }) {
+        Column(Modifier.fillMaxSize()) {
+            OutlinedTextField(query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+            MangaGrid {
+                items(shown, key = { it.slug }) { e ->
+                    val sub = listOfNotNull(e.latestChapter, e.latestAt?.let(::timeAgo)).joinToString(" · ")
+                    MangaTile(e.title, e.cover, sub, if (e.latestId != null && e.latestId !in readIds) "New" else null) { onManga(e.slug) }
+                }
+                if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(if (entries.isEmpty()) "Series you bookmark appear here." else "No series match.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, String) -> Unit) {
+    val entries by app.db.history().watch().collectAsState(emptyList())
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(entries, key = { it.slug }) { e ->
+            Row(Modifier.fillMaxWidth().clickable { onRead(e.chapterId, e.page, e.cover) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(e.cover, Modifier.width(56.dp).clickable { onManga(e.slug) })
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                    Text("${e.chapterName} · page ${e.page + 1}/${e.pageCount} · ${timeAgo(e.updatedAt)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (entries.isEmpty()) item { Text("Chapters you read appear here.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
