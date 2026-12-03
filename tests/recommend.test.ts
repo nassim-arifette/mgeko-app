@@ -212,9 +212,14 @@ describe('discoveries', () => {
   });
 
   it('keeps what was only found for discoveries out of the usual places', () => {
-    const extra = series('extra', 20, { discoveryOnly: true });
+    const extra = series('extra', 20, { discoveryOnly: true, discoveryList: true });
     expect(withDiscoveries([extra, ...popular], 6, 1).map((s) => s.slug)).toEqual(['top0', 'top1', 'top2', 'top3', 'top4', 'top5']);
     expect(withDiscoveries([{ ...extra, stars: 4.6, views: 600_000 }, ...popular], 6, 1).at(-1)?.slug).toBe('extra');
+  });
+
+  it('lets a series checked for nothing fill a free place', () => {
+    const checked = series('checked', 20, { discoveryOnly: true });
+    expect(withDiscoveries([checked, ...popular], 6, 1).map((s) => s.slug)).toEqual(['top0', 'top1', 'top2', 'top3', 'top4', 'checked']);
   });
 
   it('may check a high shown rating whose votes are not known yet', () => {

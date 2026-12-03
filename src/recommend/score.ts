@@ -239,8 +239,10 @@ export interface Candidate extends RatingInput {
   external?: number;
   /** Times it was recommended for this series on the site. */
   sitePicks?: number;
-  /** Only found while looking for discoveries: it may only take a discovery place. */
+  /** May take a discovery place, or fill one left free, but not a usual place. */
   discoveryOnly?: boolean;
+  /** Only found in a list asked for discoveries: it may only take a discovery place. */
+  discoveryList?: boolean;
 }
 
 export interface Scored {
@@ -258,6 +260,7 @@ export interface Scored {
   views?: number;
   votes?: number;
   discoveryOnly?: boolean;
+  discoveryList?: boolean;
 }
 
 /** Features of a profile that count for a full match: its strongest ones, so a broad taste does not make every match look weak. */
@@ -289,7 +292,7 @@ export function scoreCandidate(c: Candidate, profile: Weights, totals: Record<st
   const relevance = closeness + 0.8 * (c.external ?? 0) + picks;
   const stars = weightedRating(c);
   const score = relevance * (0.3 + 0.7 * quality(stars)) * (1 + 0.08 * popularity(c.views));
-  return { slug: c.slug, score, relevance, stars, closeness, rating: c.rating, views: c.views, votes: c.votes, discoveryOnly: c.discoveryOnly };
+  return { slug: c.slug, score, relevance, stars, closeness, rating: c.rating, views: c.views, votes: c.votes, discoveryOnly: c.discoveryOnly, discoveryList: c.discoveryList };
 }
 
 /** Candidates, best first. Ties are broken by rating then slug, so the order never depends on the order of arrival. */
@@ -341,7 +344,7 @@ export function findDiscoveries(main: Scored[], rest: Scored[], slots: number, g
   );
 }
 
-/** The usual picks of a list of `limit` series: the best ranked, apart from those only found for discoveries. */
+/** The usual picks of a list of `limit` series: the best ranked, apart from those kept for discoveries. */
 export function usualPicks(ranked: Scored[], limit: number, slots: number): Scored[] {
   return ranked.filter((s) => !s.discoveryOnly).slice(0, Math.max(0, limit - slots));
 }
@@ -353,7 +356,7 @@ export function withDiscoveries(ranked: Scored[], limit: number, slots: number):
   const rest = ranked.filter((s) => !inMain.has(s.slug));
   const found = findDiscoveries(main, rest, slots);
   const taken = new Set(found.map((s) => s.slug));
-  const fill = rest.filter((s) => !taken.has(s.slug) && !s.discoveryOnly).slice(0, limit - main.length - found.length);
+  const fill = rest.filter((s) => !taken.has(s.slug) && !s.discoveryList).slice(0, limit - main.length - found.length);
   return [...main, ...fill, ...found];
 }
 

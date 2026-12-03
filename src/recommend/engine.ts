@@ -201,10 +201,10 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
       const known = pool.entries.has(card.slug);
       const e = pool.get(card.slug);
       if (!e) continue;
-      if (!discovery) e.cand.discoveryOnly = false;
-      else if (!known) e.cand.discoveryOnly = true;
+      if (!discovery) e.cand.discoveryOnly = e.cand.discoveryList = false;
+      else if (!known) e.cand.discoveryOnly = e.cand.discoveryList = true;
       // Being among the best rated of a tag is no reason to count the tag twice for a series found elsewhere.
-      else if (!e.cand.discoveryOnly) continue;
+      else if (!e.cand.discoveryList) continue;
       pool.addCard(e, card);
       e.listed = true;
       if (!e.cand.features.includes(feature)) e.cand.features.push(feature);
@@ -247,7 +247,7 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
       const e = slug ? pool.get(slug) : undefined;
       if (!e) return;
       answered = true;
-      e.cand.discoveryOnly = false;
+      e.cand.discoveryOnly = e.cand.discoveryList = false;
       e.cand.external = Math.max(e.cand.external ?? 0, strength);
       e.cand.externalScore = rec.score;
       e.cand.externalPopularity = rec.popularity;
@@ -259,7 +259,7 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
     const e = pool.get(card.slug);
     if (!e) continue;
     answered = true;
-    e.cand.discoveryOnly = false;
+    e.cand.discoveryOnly = e.cand.discoveryList = false;
     pool.addCard(e, card);
     e.cand.sitePicks = card.recommended ?? 1;
   }
@@ -296,18 +296,14 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
   const chosen = new Set(best.map((e) => e.cand.slug));
   const main = usualPicks(firstPass, req.limit, slots);
   const inMain = new Set(main.map((s) => s.slug));
-  const discoveries = incomplete(
-    findDiscoveries(
-      main,
-      firstPass.filter((s) => !inMain.has(s.slug)),
-      slots ? LIMITS.discoveryDetails : 0,
-      true,
-    )
-      .map((s) => s.slug)
-      .filter((slug) => !chosen.has(slug)),
-    LIMITS.discoveryDetails,
-  );
-  // What they reveal is only used to choose the discoveries: the usual picks stay those of a list without them.
+  const discoveries = findDiscoveries(
+    main,
+    firstPass.filter((s) => !inMain.has(s.slug) && !chosen.has(s.slug) && !pool.entries.get(s.slug)!.complete),
+    slots ? LIMITS.discoveryDetails : 0,
+    true,
+  ).map((s) => pool.entries.get(s.slug)!);
+  // What they reveal is only used to choose the discoveries: the usual picks stay those of a list without them,
+  // though one that is no discovery may still fill a place left free.
   for (const e of discoveries) e.cand.discoveryOnly = true;
   const wanted = [...best, ...discoveries];
   await Promise.all(
