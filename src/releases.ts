@@ -1,10 +1,11 @@
-import { chapterLabel, manga, mangaSlugFromHref } from './api';
-import { getDoc } from './http';
+import { latestReleases, manga } from './api';
+import { logError } from './log';
+import { LS, lsGet, lsSet } from './storage';
 import { flushPending, pullViewed, syncBookmarks } from './sync';
 import * as store from './store';
 
 /** One entry of the site's latest-releases feed (newest first, each page holds about 50). */
-export interface Release {
+interface Release {
   slug: string;
   /** Same format as `Chapter.name` / `LibraryEntry.latestChapter` ("Chapter 44.5"). */
   chapter: string;
@@ -14,35 +15,19 @@ export interface Release {
 
 const UNIT_MS: Record<string, number> = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5, month: 2592e6, year: 31536e6 };
 
-/** One page of `GET /jumbo/manga/?results=N&filter=All` (always fetched fresh). */
-export async function latestReleases(page = 1): Promise<Release[]> {
-  const doc = await getDoc(`/jumbo/manga/?results=${page}&filter=All`, { fresh: true });
-  const out: Release[] = [];
-  for (const a of doc.querySelectorAll('a.list-body[href*="/manga/"]')) {
-    const slug = mangaSlugFromHref(a.getAttribute('href'));
-    const raw = (a.querySelector('.chapter-title')?.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/^chapter\s+/i, '');
-    if (!slug || !raw) continue;
+/** One page of the latest-releases feed. */
+async function releases(page: number): Promise<Release[]> {
+  return (await latestReleases(page)).flatMap((m) => {
+    if (!m.latest) return [];
     let age = -1;
-    const added = (a.querySelector('.novel-stats')?.textContent ?? '').match(/Added\s+([^\n]+)/i)?.[1] ?? '';
-    for (const [, n, u] of added.matchAll(/(\d+)\s*(second|minute|hour|day|week|month|year)s?/gi)) age = Math.max(0, age) + Number(n) * UNIT_MS[u.toLowerCase()];
-    out.push({ slug, chapter: chapterLabel(raw), age });
-  }
-  return out;
+    for (const [, n, u] of (m.updated ?? '').matchAll(/(\d+)\s*(second|minute|hour|day|week|month|year)s?/gi)) age = Math.max(0, age) + Number(n) * UNIT_MS[u.toLowerCase()];
+    return [{ slug: m.slug, chapter: m.latest, age }];
+  });
 }
 
-/** Times (per series) at which the feed last confirmed that the library entry was still up to date. */
-const CHECKED = 'mg.feedChecked';
 /** Slack for clock differences and for series pages served from the 5 minute request cache. */
 const MARGIN = 10 * 60_000;
 const MAX_PAGES = 8;
-
-function loadChecked(): Record<string, number> {
-  try {
-    return JSON.parse(localStorage.getItem(CHECKED) || '{}') as Record<string, number>;
-  } catch {
-    return {};
-  }
-}
 
 export interface RefreshResult {
   /** Series reloaded from their own page. */
@@ -68,7 +53,7 @@ async function run(): Promise<RefreshResult> {
   await flushPending().catch(() => undefined);
   await syncBookmarks().catch(() => undefined);
   const entries = Object.values(store.library());
-  const checked = loadChecked();
+  const checked = lsGet<Record<string, number>>(LS.feedChecked, {});
   const started = Date.now();
   const reload = new Set<string>();
   // Entries with all the data, mapped to the last time they were known to match the site.
@@ -87,15 +72,16 @@ async function run(): Promise<RefreshResult> {
     try {
       // Past two feed pages per series left to verify, reloading those series costs less.
       for (let page = 1; page <= Math.min(MAX_PAGES, 2 * candidates.size) && covered < need; page++) {
-        const items = await latestReleases(page);
+        const items = await releases(page);
         if (!items.length) break;
         for (const r of items) if (!newest.has(r.slug)) newest.set(r.slug, r.chapter);
         const ages = items.map((r) => r.age).filter((a) => a >= 0);
         if (!ages.length) break;
         covered = Math.max(covered, Math.max(...ages));
       }
-    } catch {
+    } catch (e) {
       // Feed unavailable: only what the pages read so far cover can be trusted.
+      logError('library.feed', e);
     }
   }
   const verified: string[] = [];
@@ -121,8 +107,9 @@ async function run(): Promise<RefreshResult> {
         pullViewed(d);
         reloaded++;
         if (before && d.chapters.length > before) news += d.chapters.length - before;
-      } catch {
-        /* keep previous data */
+      } catch (e) {
+        // Keep the previous data.
+        logError('library.refresh', e);
       }
     }
   };
@@ -133,6 +120,6 @@ async function run(): Promise<RefreshResult> {
   for (const [slug, at] of Object.entries(checked)) if (lib[slug]) next[slug] = at;
   for (const slug of verified) if (lib[slug]) next[slug] = started;
   for (const slug of slugs) delete next[slug];
-  localStorage.setItem(CHECKED, JSON.stringify(next));
+  lsSet(LS.feedChecked, next);
   return { reloaded, skipped: verified.length, news };
 }

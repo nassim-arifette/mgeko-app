@@ -1,3 +1,4 @@
+import { logError } from './log';
 import { registerPlugin } from '@capacitor/core';
 import { native } from './http';
 import * as store from './store';
@@ -23,8 +24,8 @@ let timer: number | undefined;
 export function initChapterNotifications() {
   if (!native) return;
   const apply = () => {
-    void pushLibrary().catch(() => undefined);
-    void Updates.configure({ enabled: store.settings().notifyNewChapters, hours: 2 }).catch(() => undefined);
+    void pushLibrary().catch((e) => logError('native.pushLibrary', e));
+    void Updates.configure({ enabled: store.settings().notifyNewChapters, hours: 2 }).catch((e) => logError('native.configure', e));
   };
   apply();
   store.onStoreChange(() => {

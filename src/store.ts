@@ -372,12 +372,6 @@ export function setRead(slug: string, chapterIds: string[], read: boolean) {
   emit();
 }
 
-export function unreadCount(slug: string): number {
-  const e = lib[slug];
-  if (!e) return 0;
-  return Math.max(0, e.chapterCount - (reads.get(slug)?.size ?? 0));
-}
-
 export function history(): HistoryEntry[] {
   histSorted ??= Object.values(hist).sort((a, b) => b.updatedAt - a.updatedAt);
   return histSorted.slice();

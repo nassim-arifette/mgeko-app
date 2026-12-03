@@ -177,6 +177,7 @@ export function parseLatestReleases(html: string): MangaCard[] {
   return out;
 }
 
-export async function latestReleases(): Promise<MangaCard[]> {
-  return parseLatestReleases(await getText('/jumbo/manga/'));
+/** One page (about 50 series) of the latest-releases feed, always fetched fresh. */
+export async function latestReleases(page = 1): Promise<MangaCard[]> {
+  return parseLatestReleases(await getText(`/jumbo/manga/?results=${page}&filter=All`, { fresh: true }));
 }

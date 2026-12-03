@@ -1,3 +1,4 @@
+import { logError } from './log';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { installApk } from './native';
 import { settings } from './store';
@@ -69,6 +70,6 @@ export async function offerUpdate(u: AppUpdate, onState?: (text: string) => void
 /** Checks for a new release when the app starts (at most once per launch). */
 export async function autoUpdate() {
   if (!settings().autoUpdate || !navigator.onLine) return;
-  const u = await checkForUpdate().catch(() => null);
+  const u = await checkForUpdate().catch((e) => (logError('update.check', e), null));
   if (u) await offerUpdate(u);
 }

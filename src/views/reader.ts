@@ -1,3 +1,4 @@
+import { logError } from '../log';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 import { chapter, manga, type ChapterData } from '../api';
 import { native } from '../http';
@@ -97,7 +98,7 @@ export async function readerView({ el, params }: Ctx) {
       data.next = detail.chapters[i - 1]?.id ?? data.next;
       data.prev = detail.chapters[i + 1]?.id ?? data.prev;
     }
-  } else if (navigator.onLine) void manga(slug).then(store.cacheDetail).catch(() => undefined);
+  } else if (navigator.onLine) void manga(slug).then(store.cacheDetail).catch((e) => logError('reader.series', e));
 
   el.querySelector('#mt')!.textContent = title;
   el.querySelector('#ct')!.textContent = data.name + (offline ? ' · offline' : '');

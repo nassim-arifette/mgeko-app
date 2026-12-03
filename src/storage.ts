@@ -9,6 +9,7 @@ export const LS = {
   recentSearches: 'mg.recentSearches',
   session: 'mg.session',
   log: 'mg.log',
+  feedChecked: 'mg.feedChecked',
 } as const;
 
 /**

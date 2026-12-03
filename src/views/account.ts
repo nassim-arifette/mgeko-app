@@ -7,9 +7,11 @@ import { confirmSheet, esc, icon, toast } from '../ui';
 import { checkChaptersNow, setChapterNotifications } from '../native';
 import { checkForUpdate, offerUpdate } from '../update';
 import { exportBackup } from '../backup';
+import { clearLog, getLog, logError } from '../log';
 
 let mode: 'login' | 'signup' = 'login';
 let prof: Profile | null = null;
+let logOpen = false;
 
 export function accountView({ el }: Ctx) {
   const draw = () => {
@@ -102,7 +104,17 @@ export function accountView({ el }: Ctx) {
         <button class="list-item" id="checkUpdate"><span><b>Check for updates</b><small id="updState">Installed: v${__APP_VERSION__}</small></span>${icon('chevronRight')}</button>
         <label class="list-item toggle"><span><b>Check for updates at launch</b><small>Offers to download and install new versions</small></span>
           <input type="checkbox" id="autoUpdate" ${st.autoUpdate ? 'checked' : ''}><i class="switch"></i></label>
+        <button class="list-item" id="showLog"><span><b>Error log</b><small>${getLog().length ? `${getLog().length} recorded problem${getLog().length !== 1 ? 's' : ''}` : 'No problem recorded'}</small></span>${icon('chevronRight')}</button>
       </section>
+      ${
+        logOpen
+          ? `<section class="panel log">${
+              getLog()
+                .map((e) => `<div class="log-item"><b>${esc(e.context)}${e.count > 1 ? ` ×${e.count}` : ''}</b><small>${esc(new Date(e.at).toLocaleString('en-GB'))}</small><p>${esc(e.message)}</p></div>`)
+                .join('') || '<p class="muted small center">Nothing recorded.</p>'
+            }${getLog().length ? '<div class="center"><button class="btn" id="clearLog">Clear log</button></div>' : ''}</section>`
+          : ''
+      }
       <p class="muted small center">Mgeko · unofficial personal app · v${__APP_VERSION__}</p>
     `;
   };
@@ -143,7 +155,7 @@ export function accountView({ el }: Ctx) {
       if (!ok) {
         t.checked = false;
         toast('Notifications are blocked: allow them for Mgeko in Android settings.');
-      } else if (t.checked) void checkChaptersNow().catch(() => undefined);
+      } else if (t.checked) void checkChaptersNow().catch((err) => logError('notifications.check', err));
     }
     if (t.id === 'importFile' && t.files?.[0]) {
       try {
@@ -157,6 +169,16 @@ export function accountView({ el }: Ctx) {
   });
   el.addEventListener('click', async (e) => {
     const t = e.target as HTMLElement;
+    if (t.closest('#showLog')) {
+      logOpen = !logOpen;
+      draw();
+      if (logOpen) el.querySelector('.log')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (t.closest('#clearLog')) {
+      clearLog();
+      return draw();
+    }
     if (t.closest('#back')) return back();
     const m = t.closest<HTMLElement>('[data-m]')?.dataset.m;
     if (m) {

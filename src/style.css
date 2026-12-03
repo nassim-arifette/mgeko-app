@@ -419,3 +419,9 @@ img.avatar.big { object-fit: cover; }
 .cm-bar { display: flex; align-items: center; gap: 8px; margin: 4px 16px 14px; }
 .cm-bar .seg.wide { flex: 1; margin: 0; }
 .end-comments .cm-bar { margin: 0 0 14px; }
+
+.log { max-height: 60vh; overflow-y: auto; }
+.log-item { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.log-item:last-of-type { border-bottom: 0; }
+.log-item small { display: block; color: var(--muted); font-size: 11px; }
+.log-item p { margin: 4px 0 0; font-size: 12px; word-break: break-word; }
