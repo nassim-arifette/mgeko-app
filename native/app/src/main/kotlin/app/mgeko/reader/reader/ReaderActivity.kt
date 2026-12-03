@@ -88,7 +88,9 @@ class ReaderActivity : ComponentActivity() {
     }
 
     private fun buildBars() {
-        title = label("") { finish() }.apply { setPadding(0, 32, 0, 32); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
+        title = label("") {
+            chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://manga/" + Uri.encode(it.mangaSlug)), this@ReaderActivity, MainActivity::class.java)) }
+        }.apply { setPadding(0, 32, 0, 32); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
         counter = label("") {}
         prev = label("‹ Previous") { chapter?.prev?.let(::switchTo) }
         next = label("Next ›") { chapter?.next?.let(::switchTo) }
