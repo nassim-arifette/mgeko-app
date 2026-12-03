@@ -50,7 +50,7 @@ class ReaderActivity : ComponentActivity() {
     private var loading: Job? = null
     private var cover = ""
 
-    private val store by lazy { PageStore(app.client, File(cacheDir, "pages"), File(filesDir, "downloads")) }
+    private val store by lazy { PageStore(app.client, File(cacheDir, "pages"), app.downloads.dir) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -145,7 +145,7 @@ class ReaderActivity : ComponentActivity() {
         message(null)
         loading = lifecycleScope.launch {
             try {
-                val c = app.site.chapter(id)
+                val c = app.downloads.saved(id) ?: app.site.chapter(id)
                 if (c.pages.isEmpty()) return@launch message("This chapter has no pages.")
                 chapter = c
                 show(c)

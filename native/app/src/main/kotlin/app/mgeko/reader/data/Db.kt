@@ -129,10 +129,12 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt") fun watch(): Flow<List<Download>>
     @Query("SELECT * FROM downloads WHERE mangaSlug = :slug") fun watchFor(slug: String): Flow<List<Download>>
     @Query("SELECT * FROM downloads WHERE chapterId = :id") suspend fun get(id: String): Download?
-    @Query("SELECT * FROM downloads WHERE state != ${Download.STATE_DONE} ORDER BY createdAt LIMIT 1") suspend fun next(): Download?
+    @Query("SELECT * FROM downloads WHERE state = ${Download.STATE_QUEUED} ORDER BY createdAt LIMIT 1") suspend fun next(): Download?
     @Upsert suspend fun put(e: Download)
     @Query("UPDATE downloads SET state = ${Download.STATE_QUEUED}, error = NULL WHERE state IN (${Download.STATE_RUNNING}, ${Download.STATE_FAILED})") suspend fun requeue()
     @Query("DELETE FROM downloads WHERE chapterId = :id") suspend fun remove(id: String)
+    @Query("UPDATE downloads SET state = ${Download.STATE_QUEUED} WHERE state = ${Download.STATE_RUNNING}") suspend fun requeueRunning()
+    @Query("UPDATE downloads SET donePages = :done, pageCount = :total WHERE chapterId = :id") suspend fun progress(id: String, done: Int, total: Int)
 }
 
 @Database(

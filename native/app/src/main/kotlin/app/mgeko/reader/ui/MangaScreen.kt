@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mgeko.reader.App
+import app.mgeko.reader.data.Download
 import app.mgeko.reader.site.MangaDetail
 import kotlinx.coroutines.launch
 
@@ -43,6 +44,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit) {
     val last by app.db.history().watchFor(slug).collectAsState(null)
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
+    val downloads by app.db.downloads().watchFor(slug).collectAsState(emptyList())
 
     LaunchedEffect(slug, attempt) {
         state = try {
@@ -54,6 +56,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit) {
     }
     LoadBox(state, { state = Load.Busy; attempt++ }) { d ->
         val readIds = remember(read) { read.toHashSet() }
+        val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
         PullToRefreshBox(refreshing, { refreshing = true; attempt++ }) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
@@ -90,6 +93,26 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit) {
                     Row(Modifier.fillMaxWidth().clickable { onRead(c.id, 0, d.cover) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
                         Text(c.name, Modifier.weight(1f), color = if (seen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(c.ago.ifEmpty { c.date }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val dl = saved[c.id]
+                        Text(
+                            when (dl?.state) {
+                                null -> "Save"
+                                Download.STATE_DONE -> "Saved"
+                                Download.STATE_FAILED -> "Failed"
+                                Download.STATE_RUNNING -> if (dl.pageCount > 0) "${dl.donePages}/${dl.pageCount}" else "…"
+                                else -> "Queued"
+                            },
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 12.dp).clickable {
+                                scope.launch {
+                                    when (dl?.state) {
+                                        null -> app.downloads.enqueue(d, listOf(c.id))
+                                        Download.STATE_FAILED -> app.downloads.retry()
+                                        else -> app.downloads.remove(c.id)
+                                    }
+                                }
+                            },
+                        )
                     }
                 }
             }

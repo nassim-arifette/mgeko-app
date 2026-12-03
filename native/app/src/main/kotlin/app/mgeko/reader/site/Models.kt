@@ -57,6 +57,7 @@ data class MangaDetail(
     val chapters: List<Chapter>,
 )
 
+@kotlinx.serialization.Serializable
 data class ChapterData(
     val id: String,
     val numericId: Long?,
