@@ -1,5 +1,7 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
@@ -165,14 +167,14 @@ fun HomeScreen(
                 }
                 item { sections["popular"]?.let { strip(it, true) } ?: Waiting() }
                 if (sections["fresh"]?.isEmpty() != true) {
-                    item { SectionHead("New releases", onSearch) }
+                    item { SectionHead("New releases", { app.browseRequest.value = "recently_added" to null; onSearch() }) }
                     item { sections["fresh"]?.let { strip(it, false) } ?: Waiting() }
                 }
                 if (sections["top"]?.isEmpty() != true) {
-                    item { SectionHead("Top rated", onSearch) }
+                    item { SectionHead("Top rated", { app.browseRequest.value = "rating" to null; onSearch() }) }
                     item { sections["top"]?.let { strip(it, false) } ?: Waiting() }
                 }
-                item { SectionHead("Latest updates", onSearch) }
+                item { SectionHead("Latest updates", { app.browseRequest.value = "latest" to null; onSearch() }) }
                 if (sections["latest"] == null) item { Waiting() }
                 failed?.let { m ->
                     item {
@@ -205,6 +207,7 @@ private fun SectionHead(title: String, onAll: () -> Unit) = Row(verticalAlignmen
 }
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf("latest") }
@@ -224,6 +227,15 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     val open = { slug: String -> if (query.isNotBlank()) scope.launch { app.prefs.pushRecentSearch(query) }; onManga(slug) }
     fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, excludeGenres = excluded, safeMode = app.prefs.settings.value.safeMode)
 
+    val request by app.browseRequest.collectAsState()
+    LaunchedEffect(request) {
+        val (wantedSort, genre) = request ?: return@LaunchedEffect
+        app.browseRequest.value = null
+        query = ""; type = ""; status = ""; excluded = emptyList()
+        sort = wantedSort
+        genres = listOfNotNull(genre)
+        grid.scrollToItem(0)
+    }
     LaunchedEffect(query, sort, type, status, genres, excluded) {
         if (query.isNotEmpty()) delay(350)
         state = Load.Busy
@@ -250,30 +262,33 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     }
     Column {
         OutlinedTextField(query, { query = it }, placeholder = { Text("Search series") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                val n = genres.size + excluded.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1)
-                FilterChip(showFilters || n > 0, { showFilters = !showFilters }, { Text(if (n > 0) "Filters · $n" else "Filters") })
-            }
-            items(Catalogue.SORTS) { (id, label) -> FilterChip(sort == id, { sort = id; scope.launch { grid.scrollToItem(0) } }, { Text(label) }) }
+        val active = genres.size + excluded.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1)
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(active > 0, { showFilters = true }, { Text(if (active > 0) "Filters · $active" else "Filters") })
+            FilterChip(false, { showFilters = true }, { Text(Catalogue.SORTS.firstOrNull { it.first == sort }?.second ?: "Sort") })
         }
-        if (showFilters) {
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(Catalogue.TYPES) { (id, label) -> FilterChip(type == id, { type = id }, { Text(label) }) }
-            }
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(Catalogue.STATUSES) { (id, label) -> FilterChip(status == id, { status = id }, { Text(label) }) }
-            }
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showFilters) androidx.compose.material3.ModalBottomSheet({ showFilters = false }) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                val group: @Composable (String, @Composable () -> Unit) -> Unit = { title, chips ->
+                    Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
+                }
+                group("Sort by") { for ((id, label) in Catalogue.SORTS) FilterChip(sort == id, { sort = id; scope.launch { grid.scrollToItem(0) } }, { Text(label) }) }
+                group("Type") { for ((id, label) in Catalogue.TYPES) FilterChip(type == id, { type = id }, { Text(label) }) }
+                group("Status") { for ((id, label) in Catalogue.STATUSES) FilterChip(status == id, { status = id }, { Text(label) }) }
                 // One tap includes a genre, a second excludes it, a third clears it.
-                items(Catalogue.GENRES) { g ->
-                    FilterChip(g in genres || g in excluded, {
+                group("Genres · tap again to exclude") {
+                    for (g in (Catalogue.GENRES + genres + excluded).distinct()) FilterChip(g in genres || g in excluded, {
                         when (g) {
                             in genres -> { genres = genres - g; excluded = excluded + g }
                             in excluded -> excluded = excluded - g
                             else -> genres = genres + g
                         }
                     }, { Text(if (g in excluded) "Not $g" else g) })
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.OutlinedButton({ sort = "latest"; type = ""; status = ""; genres = emptyList(); excluded = emptyList() }, Modifier.weight(1f)) { Text("Reset") }
+                    androidx.compose.material3.Button({ showFilters = false }, Modifier.weight(1f)) { Text("Apply") }
                 }
             }
         }

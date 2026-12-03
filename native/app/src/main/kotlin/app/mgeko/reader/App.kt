@@ -52,6 +52,9 @@ class App : Application(), SingletonImageLoader.Factory {
         )
     }
 
+    /** A sort and genre the Browse tab should open on, set by a genre chip or a "See all" link; Browse clears it. */
+    val browseRequest = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String?>?>(null)
+
     /** When the library was last checked for new chapters, so opening its tab again shortly after does not repeat it. */
     @Volatile var libraryRefreshedAt = 0L
 

@@ -49,7 +49,6 @@ class ReaderActivity : ComponentActivity() {
     private lateinit var title: TextView
     private lateinit var counter: TextView
     private lateinit var slider: android.widget.SeekBar
-    private lateinit var zoomRow: LinearLayout
     private var pages: PageAdapter? = null
     private lateinit var zoomLabel: TextView
     private lateinit var prev: TextView
@@ -60,6 +59,10 @@ class ReaderActivity : ComponentActivity() {
     private var loading: Job? = null
     private var cover = ""
     private var finished: String? = null
+    private lateinit var endPanel: LinearLayout
+    private lateinit var nextBig: TextView
+    private lateinit var caughtUp: TextView
+    private var resumed = false
     private var reactions = Reactions()
     private val reactionLabels = HashMap<String, TextView>()
 
@@ -73,6 +76,7 @@ class ReaderActivity : ComponentActivity() {
         buildBars()
         if (app.prefs.settings.value.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         cover = intent.getStringExtra(EXTRA_COVER).orEmpty()
+        resumed = savedInstanceState != null
         position = savedInstanceState?.getInt("page") ?: intent.getIntExtra(EXTRA_PAGE, 0)
         open(savedInstanceState?.getString("chapter") ?: intent.getStringExtra(EXTRA_CHAPTER)!!)
     }
@@ -96,7 +100,7 @@ class ReaderActivity : ComponentActivity() {
             chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://manga/" + Uri.encode(it.mangaSlug)), this@ReaderActivity, MainActivity::class.java)) }
         }.apply { setPadding(0, 32, 0, 32); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
         counter = label("") {}
-        prev = label("‹ Previous") { chapter?.prev?.let(::switchTo) }
+        prev = label("‹ Prev") { chapter?.prev?.let(::switchTo) }
         next = label("Next ›") { chapter?.next?.let(::switchTo) }
         val mode = label("Mode") { cycleMode() }
         val top = LinearLayout(this).apply {
@@ -117,33 +121,49 @@ class ReaderActivity : ComponentActivity() {
                 override fun onStopTrackingTouch(bar: android.widget.SeekBar) {}
             })
         }
+        zoomLabel = label("100%") { zoomBy(null) }
         val nav = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(prev)
-            addView(counter.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(counter.apply { gravity = Gravity.CENTER; setPadding(0, 32, 0, 32); isSingleLine = true }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            // Zoom: − and +, and a tap on the percentage puts it back to 100%.
+            addView(label("−") { zoomBy(-0.1f) }.apply { setPadding(24, 32, 24, 32) })
+            addView(zoomLabel.apply { setPadding(8, 32, 8, 32) })
+            addView(label("+") { zoomBy(0.1f) }.apply { setPadding(24, 32, 24, 32) })
             addView(next)
         }
-        val social = LinearLayout(this).apply {
+        // Shown only at the end of the chapter: reactions, comments, and where to go next.
+        caughtUp = label("You’re all caught up! No next chapter yet.") {}.apply { gravity = Gravity.CENTER; alpha = 0.7f }
+        nextBig = label("Next chapter ›") { chapter?.next?.let(::switchTo) }.apply {
             gravity = Gravity.CENTER
-            val cell = { v: TextView -> addView(v.apply { gravity = Gravity.CENTER; setPadding(0, 32, 0, 32) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
-            for ((kind, emoji) in REACTIONS) cell(label(emoji) { react(kind) }.also { reactionLabels[kind] = it })
-            cell(label("Comments") {
-                chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://comments/" + Uri.encode(it.id)), this@ReaderActivity, MainActivity::class.java)) }
-            })
+            setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(40, 24, 40, 24)
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFF4D8D.toInt()); cornerRadius = 80f }
         }
-        zoomLabel = label("100%") {}
-        zoomRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            addView(label("−") { zoomBy(-0.1f) })
-            addView(zoomLabel)
-            addView(label("+") { zoomBy(0.1f) })
-            addView(label("Reset") { zoomBy(null) })
+        endPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(32, 16, 32, 8)
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER
+                for ((kind, emoji) in REACTIONS) addView(label(emoji) { react(kind) }.also { reactionLabels[kind] = it }.apply { gravity = Gravity.CENTER; setPadding(0, 28, 0, 28) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            })
+            addView(nextBig)
+            addView(caughtUp)
+            addView(LinearLayout(context).apply {
+                val cell = { v: TextView -> addView(v.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
+                cell(label("Chapter comments") {
+                    chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://comments/" + Uri.encode(it.id)), this@ReaderActivity, MainActivity::class.java)) }
+                })
+                cell(label("Back to series") {
+                    chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://manga/" + Uri.encode(it.mangaSlug)), this@ReaderActivity, MainActivity::class.java)) }
+                    finish()
+                })
+            })
         }
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xCC000000.toInt())
-            addView(social)
-            addView(zoomRow)
+            setBackgroundColor(0xE6000000.toInt())
+            addView(endPanel)
             addView(slider)
             addView(nav)
         }
@@ -195,8 +215,10 @@ class ReaderActivity : ComponentActivity() {
         }
     }
 
-    private fun showBars(show: Boolean) {
+    /** `end` adds the end-of-chapter panel above the usual controls. */
+    private fun showBars(show: Boolean, end: Boolean = false) {
         bars.visibility = if (show) View.VISIBLE else View.GONE
+        endPanel.visibility = if (show && end) View.VISIBLE else View.GONE
         val c = WindowCompat.getInsetsController(window, root)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (show) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
@@ -205,6 +227,7 @@ class ReaderActivity : ComponentActivity() {
     private fun toggleBars() = showBars(bars.visibility != View.VISIBLE)
 
     private fun switchTo(id: String) {
+        showBars(false)
         saveProgress()
         position = 0
         open(id)
@@ -259,7 +282,7 @@ class ReaderActivity : ComponentActivity() {
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(p: Int) {
                     moved(p, adapter)
-                    if (p == c.pages.size - 1) showBars(true)
+                    if (p == c.pages.size - 1) showBars(true, end = true)
                 }
             })
         } else ZoomFrame(this, RecyclerView(this).apply {
@@ -278,7 +301,8 @@ class ReaderActivity : ComponentActivity() {
                     val p = rv.getChildAdapterPosition(child)
                     if (p != RecyclerView.NO_POSITION && p != position) moved(p, adapter)
                     // The end of the chapter brings up the bar with "Next".
-                    if (dy > 0 && !rv.canScrollVertically(1)) showBars(true)
+                    if (dy > 0 && !rv.canScrollVertically(1)) showBars(true, end = true)
+                    else if (dy < -40 && endPanel.visibility == View.VISIBLE) showBars(false)
                 }
             })
         }, ::toggleBars, ::zoomed).apply { zoomTo(s.readerZoom) }
@@ -287,6 +311,12 @@ class ReaderActivity : ComponentActivity() {
         title.text = "${c.mangaTitle} · ${c.name}"
         prev.alpha = if (c.prev != null) 1f else 0.3f
         next.alpha = if (c.next != null) 1f else 0.3f
+        nextBig.visibility = if (c.next != null) View.VISIBLE else View.GONE
+        caughtUp.visibility = if (c.next != null) View.GONE else View.VISIBLE
+        if (!resumed) {
+            resumed = true
+            if (position > 0) Toast.makeText(this, "Resumed at page ${position + 1}", Toast.LENGTH_SHORT).show()
+        }
         moved(position, adapter)
     }
 

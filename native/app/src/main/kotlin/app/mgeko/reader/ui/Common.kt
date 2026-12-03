@@ -87,6 +87,17 @@ fun MangaGrid(modifier: Modifier = Modifier, state: LazyGridState = rememberLazy
     )
 }
 
+/** The site's "2 months, 3 weeks" shortened to its first unit: "2 months". */
+fun shortAgo(ago: String): String {
+    val m = Regex("^(\\d+)\\s+(year|month|week|day|hour|minute|second)s?", RegexOption.IGNORE_CASE).find(ago.trim()) ?: return ago.substringBefore(',').trim()
+    val n = m.groupValues[1]
+    return when (val unit = m.groupValues[2].lowercase()) {
+        "minute" -> "$n min"
+        "second" -> "$n s"
+        else -> "$n $unit" + if (n == "1") "" else "s"
+    }
+}
+
 fun timeAgo(at: Long, now: Long = System.currentTimeMillis()): String {
     val m = (now - at) / 60_000
     return when {

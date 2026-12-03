@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
                             composable("history") { HistoryScreen(app, openManga, read) }
                             composable("downloads") { DownloadsScreen(app, read) }
                             composable("settings") { SettingsScreen(app) { nav.navigate("notifications") } }
-                            composable("manga/{slug}") { MangaScreen(app, it.arguments?.getString("slug").orEmpty(), read, openComments, openManga) }
+                            composable("manga/{slug}") { MangaScreen(app, it.arguments?.getString("slug").orEmpty(), read, openManga) { genre -> app.browseRequest.value = "popular_all_time" to genre; go("browse") } }
                             composable("comments/{location}") { CommentsScreen(app, it.arguments?.getString("location").orEmpty()) }
                             composable("notifications") { NotificationsScreen(app, openComments) }
                         }

@@ -1,6 +1,45 @@
 package app.mgeko.reader.ui
 
-import androidx.compose.foundation.horizontalScroll
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import app.mgeko.reader.data.HistoryEntry
+import app.mgeko.reader.site.Chapter
+import coil3.compose.AsyncImage
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -46,7 +85,8 @@ import app.mgeko.reader.site.MangaDetail
 import kotlinx.coroutines.launch
 
 @Composable
-fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, onComments: (String) -> Unit = {}, onManga: (String) -> Unit = {}) {
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, onManga: (String) -> Unit = {}, onGenre: (String) -> Unit = {}) {
     var state by remember(slug) { mutableStateOf<Load<MangaDetail>>(Load.Busy) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
@@ -65,7 +105,8 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         }
         refreshing = false
     }
-    var note by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val toast = { text: String -> Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
     var rating by remember { mutableStateOf(false) }
     var similar by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
     val detail = (state as? Load.Ok)?.value
@@ -80,7 +121,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (n in 1..5) OutlinedButton({
                     rating = false
-                    scope.launch { note = runCatching { app.site.rateManga(detail.id, n); "Rated $n/5." }.getOrElse { it.message } }
+                    scope.launch { toast(runCatching { app.site.rateManga(detail.id, n); "Rated $n/5" }.getOrElse { errorText(it, "Could not rate this series.") }) }
                 }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(44.dp)) { Text("$n") }
             }
         },
@@ -89,98 +130,204 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
     LoadBox(state, { state = Load.Busy; attempt++ }) { d ->
         val readIds = remember(read) { read.toHashSet() }
         val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
-        PullToRefreshBox(refreshing, { refreshing = true; attempt++ }) {
-            var tracking by remember { mutableStateOf(false) }
-            if (tracking) TrackingDialog(app, d.slug, d.title) { tracking = false }
-            val header: LazyListScope.() -> Unit = {
-                item {
-                    Row(Modifier.padding(12.dp)) {
-                        Cover(d.cover, Modifier.width(120.dp))
+        var tab by rememberSaveable { mutableIntStateOf(0) }
+        var oldestFirst by rememberSaveable { mutableStateOf(false) }
+        var tracking by remember { mutableStateOf(false) }
+        var downloadMenu by remember { mutableStateOf(false) }
+        var chapterMenu by remember { mutableStateOf<Chapter?>(null) }
+        if (tracking) TrackingDialog(app, d.slug, d.title) { tracking = false }
+        val enqueue = { list: List<Chapter> ->
+            if (list.isEmpty()) toast("Nothing to download")
+            else {
+                scope.launch { app.downloads.enqueue(d, list.map { it.id }) }
+                toast("Downloading ${list.size} chapter${if (list.size == 1) "" else "s"}")
+            }
+        }
+        if (downloadMenu) {
+            val oldest = d.chapters.asReversed()
+            val missing = oldest.filter { it.id !in saved }
+            val unread = missing.filter { it.id !in readIds }
+            val from = last?.let { h -> oldest.indexOfFirst { it.id == h.chapterId } } ?: -1
+            val next = (if (from >= 0) oldest.drop(from).filter { it.id !in saved } else unread).take(10)
+            Sheet("Download", { downloadMenu = false }, listOf(
+                "Next 10" to { enqueue(next) },
+                "All unread (${unread.size})" to { enqueue(unread) },
+                "All (${missing.size})" to { enqueue(missing) },
+            ))
+        }
+        chapterMenu?.let { c ->
+            val seen = c.id in readIds
+            val has = c.id in saved
+            Sheet(c.name, { chapterMenu = null }, listOf(
+                (if (seen) "Mark as unread" else "Mark as read") to { scope.launch { app.repo.setRead(d, listOf(c.id), !seen) }; Unit },
+                "Mark read up to here" to { scope.launch { app.repo.setRead(d, d.chapters.drop(d.chapters.indexOf(c)).map { it.id }, true) }; Unit },
+                (if (has) "Delete download" else "Download") to { if (has) { scope.launch { app.downloads.remove(c.id) }; Unit } else enqueue(listOf(c)) },
+            ))
+        }
+        val target = remember(d, last, readIds) { resumeTarget(d, last, readIds) }
+        val header: LazyListScope.() -> Unit = {
+            item {
+                Box {
+                    AsyncImage(d.cover, null, Modifier.matchParentSize().blur(24.dp).alpha(0.35f), contentScale = ContentScale.Crop)
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))))
+                    Row(Modifier.statusBarsPadding().padding(start = 14.dp, end = 14.dp, top = 18.dp, bottom = 14.dp)) {
+                        Cover(d.cover, Modifier.width(118.dp))
                         Column(Modifier.padding(start = 14.dp)) {
-                            Text(d.title, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 23.sp)
-                            if (d.author.isNotEmpty()) Text(d.author, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                            Text(
-                                listOfNotNull(d.rating?.let { "★ $it" + (d.ratingCount?.let { n -> " ($n)" } ?: "") }, d.status.ifEmpty { null }, d.views.ifEmpty { null }?.let { "$it views" }).joinToString(" · "),
-                                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
-                            )
-                            Text(d.genres.joinToString(", "), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                        }
-                    }
-                }
-                item {
-                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val resume = last
-                        val first = d.chapters.lastOrNull()
-                        Button(onClick = { if (resume != null) onRead(resume.chapterId, resume.page, d.cover) else first?.let { onRead(it.id, 0, d.cover) } }, enabled = resume != null || first != null, modifier = Modifier.weight(1f)) {
-                            Text(if (resume != null) "Continue ${resume.chapterName}" else "Start reading", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(onClick = { scope.launch { app.repo.setFavorite(d, !favorite) } }) { Text(if (favorite) "Bookmarked" else "Bookmark") }
-                    }
-                }
-                if (d.summary.isNotEmpty()) item {
-                    Text(d.summary, maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, modifier = Modifier.clickable { expanded = !expanded }.padding(12.dp))
-                }
-                item {
-                    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ onComments(d.commentSlug ?: d.slug) }) { Text("Comments") }
-                        OutlinedButton({ tracking = true }) { Text("Tracking") }
-                        if (d.id != null) OutlinedButton({ if (app.prefs.user.value == null) note = "Sign in from Settings to rate." else rating = true }) { Text("Rate") }
-                        OutlinedButton({ scope.launch { app.repo.setRead(d, d.chapters.map { it.id }, readIds.size < d.chapters.size) } }) { Text(if (readIds.size < d.chapters.size) "Mark all read" else "Mark all unread") }
-                    }
-                    note?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-                }
-                if (similar.isNotEmpty()) item {
-                    Text("Similar series", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp))
-                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(similar, key = { it.slug }) { m -> Column(Modifier.width(104.dp)) { MangaTile(m.title, m.cover, m.rating?.let { "★ $it" }) { onManga(m.slug) } } }
-                    }
-                }
-            }
-            var oldestFirst by rememberSaveable { mutableStateOf(false) }
-            val chapters: LazyListScope.() -> Unit = {
-                item {
-                    Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("${d.chapters.size} chapters", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        val unread = d.chapters.filter { it.id !in readIds && it.id !in saved }
-                        if (unread.isNotEmpty()) androidx.compose.material3.TextButton({ scope.launch { app.downloads.enqueue(d, unread.map { it.id }) } }) { Text("Save unread (${unread.size})") }
-                        androidx.compose.material3.TextButton({ oldestFirst = !oldestFirst }) { Text(if (oldestFirst) "Oldest first" else "Newest first") }
-                    }
-                }
-                // Lazy: only the visible rows of a 900-chapter series are composed.
-                items(if (oldestFirst) d.chapters.asReversed() else d.chapters, key = { it.id }) { c ->
-                    val seen = c.id in readIds
-                    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { scope.launch { app.repo.setRead(d, listOf(c.id), !seen) } }) { onRead(c.id, 0, d.cover) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
-                        Text(c.name, Modifier.weight(1f), color = if (seen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(c.ago.ifEmpty { c.date }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val dl = saved[c.id]
-                        Text(
-                            when (dl?.state) {
-                                null -> "Save"
-                                Download.STATE_DONE -> "Saved"
-                                Download.STATE_FAILED -> "Failed"
-                                Download.STATE_RUNNING -> if (dl.pageCount > 0) "${dl.donePages}/${dl.pageCount}" else "…"
-                                else -> "Queued"
-                            },
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 12.dp).clickable {
-                                scope.launch {
-                                    when (dl?.state) {
-                                        null -> app.downloads.enqueue(d, listOf(c.id))
-                                        Download.STATE_FAILED -> app.downloads.retry()
-                                        else -> app.downloads.remove(c.id)
-                                    }
+                            Text(d.title, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            if (d.altTitle.isNotEmpty()) Text(d.altTitle, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                            if (d.author.isNotEmpty()) Text(d.author, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (d.rating != null) Row(
+                                    Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                        if (d.id == null) toast("Rating is unavailable for this series.") else if (app.prefs.user.value == null) toast("Sign in to rate this series.") else rating = true
+                                    }.padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Outlined.Star, null, Modifier.size(16.dp), tint = Color(0xFFFFC53D))
+                                    Text(" ${d.rating}" + (d.ratingCount?.let { " ($it)" } ?: ""), fontSize = 13.sp)
                                 }
-                            },
-                        )
+                                if (d.views.isNotEmpty()) Text("${d.views} views", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (d.status.isNotEmpty()) Text(
+                                d.status, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)).padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
                     }
                 }
             }
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                if (maxWidth >= 720.dp) Row {
-                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), content = header)
-                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), content = chapters)
-                } else LazyColumn(Modifier.fillMaxSize()) { header(); chapters() }
+            item {
+                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { target?.let { (c, page, _) -> onRead(c.id, page, d.cover) } }, enabled = target != null, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.weight(1f).height(46.dp)) {
+                        Icon(Icons.Outlined.PlayArrow, null, Modifier.size(20.dp))
+                        Text(target?.third ?: "No chapters", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+                    }
+                    FilledTonalIconButton({
+                        scope.launch { app.repo.setFavorite(d, !favorite) }
+                        toast(if (favorite) "Removed from library" else "Added to library")
+                    }) { Icon(if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, if (favorite) "Remove from library" else "Add to library", tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+                    FilledTonalIconButton({ downloadMenu = true }) { Icon(Icons.Outlined.FileDownload, "Download") }
+                    FilledTonalIconButton({ tracking = true }) { Icon(Icons.Outlined.Link, "Tracking") }
+                }
+            }
+            if (d.genres.isNotEmpty()) item {
+                FlowRow(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (g in d.genres) SuggestionChip({ onGenre(g) }, { Text(g, fontSize = 12.sp) }, modifier = Modifier.height(30.dp))
+                }
+            }
+            if (d.summary.isNotEmpty()) item {
+                Column(Modifier.clickable { expanded = !expanded }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text(d.summary, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (expanded) "Less" else "More", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
+        val tabs: @Composable () -> Unit = {
+            TabRow(tab, containerColor = Color.Transparent) {
+                listOf("Chapters", "Comments", "Similar").forEachIndexed { i, label -> Tab(tab == i, { tab = i }, text = { Text(label) }) }
+            }
+        }
+        val chapters: LazyListScope.() -> Unit = {
+            item {
+                Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${d.chapters.size} chapters", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    val allRead = readIds.size >= d.chapters.size
+                    IconButton({ scope.launch { app.repo.setRead(d, d.chapters.map { it.id }, !allRead) } }) { Icon(Icons.Outlined.DoneAll, if (allRead) "Mark all unread" else "Mark all read") }
+                    IconButton({ oldestFirst = !oldestFirst }) { Icon(Icons.Outlined.SwapVert, if (oldestFirst) "Oldest first" else "Newest first") }
+                }
+            }
+            if (d.chapters.isEmpty()) item { Text("No chapters available.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp)) }
+            // Lazy: only the visible rows of a 900-chapter series are composed.
+            items(if (oldestFirst) d.chapters.asReversed() else d.chapters, key = { it.id }) { c ->
+                val seen = c.id in readIds
+                val current = last?.chapterId == c.id
+                Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { chapterMenu = c }) { onRead(c.id, if (current) last?.page ?: 0 else 0, d.cover) }.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text(
+                            c.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (current) MaterialTheme.colorScheme.primary else if (seen) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(shortAgo(c.ago).ifEmpty { c.date }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (seen) 0.6f else 1f))
+                    }
+                    val dl = saved[c.id]
+                    IconButton({
+                        scope.launch {
+                            when (dl?.state) {
+                                null -> app.downloads.enqueue(d, listOf(c.id))
+                                Download.STATE_FAILED -> app.downloads.retry()
+                                else -> app.downloads.remove(c.id)
+                            }
+                        }
+                    }) {
+                        when (dl?.state) {
+                            null -> Icon(Icons.Outlined.FileDownload, "Download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Download.STATE_DONE -> Icon(Icons.Outlined.Check, "Downloaded", tint = MaterialTheme.colorScheme.primary)
+                            Download.STATE_FAILED -> Icon(Icons.Outlined.ErrorOutline, "Failed, retry", tint = MaterialTheme.colorScheme.error)
+                            Download.STATE_RUNNING ->
+                                if (dl.pageCount > 0) CircularProgressIndicator({ dl.donePages.toFloat() / dl.pageCount }, Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                                else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                            else -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+        val alike: LazyListScope.() -> Unit = {
+            if (similar.isEmpty()) item { Text("No similar series found.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp)) }
+            items(similar.chunked(3)) { row ->
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (m in row) Box(Modifier.weight(1f)) { MangaTile(m.title, m.cover, m.rating?.let { "★ $it" }) { onManga(m.slug) } }
+                    repeat(3 - row.size) { Box(Modifier.weight(1f)) }
+                }
+            }
+        }
+        // Comments keep their own list and reply box, so they take the whole area under the tabs.
+        val comments: @Composable () -> Unit = { CommentsScreen(app, d.commentSlug ?: d.slug) }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            if (maxWidth >= 720.dp) Row {
+                PullToRefreshBox(refreshing, { refreshing = true; attempt++ }, Modifier.weight(1f).fillMaxHeight()) { LazyColumn(Modifier.fillMaxSize(), content = header) }
+                Column(Modifier.weight(1f).fillMaxHeight().statusBarsPadding()) {
+                    tabs()
+                    if (tab == 1) comments() else LazyColumn(Modifier.fillMaxSize()) { if (tab == 0) chapters() else alike() }
+                }
+            } else if (tab == 1) Column(Modifier.statusBarsPadding()) {
+                Text(d.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                tabs()
+                comments()
+            } else PullToRefreshBox(refreshing, { refreshing = true; attempt++ }) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    header()
+                    item { tabs() }
+                    if (tab == 0) chapters() else alike()
+                }
             }
         }
     }
+}
+
+/** A bottom sheet listing actions; picking one closes it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Sheet(title: String, onClose: () -> Unit, actions: List<Pair<String, () -> Unit>>) {
+    ModalBottomSheet(onClose) {
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        for ((label, run) in actions) Text(label, Modifier.fillMaxWidth().clickable { onClose(); run() }.padding(horizontal = 20.dp, vertical = 14.dp))
+        Box(Modifier.height(16.dp))
+    }
+}
+
+/**
+ * Where the main button sends the reader: back into the chapter in progress, on to the following one when that
+ * chapter was finished, or to the first chapter of a series not started. Gives the chapter, the page and the label.
+ */
+fun resumeTarget(d: MangaDetail, last: HistoryEntry?, read: Set<String>): Triple<Chapter, Int, String>? {
+    if (d.chapters.isEmpty()) return null
+    val i = last?.let { h -> d.chapters.indexOfFirst { it.id == h.chapterId } } ?: -1
+    if (last != null && i >= 0) {
+        val finished = last.chapterId in read && last.pageCount > 0 && last.page >= last.pageCount - 1
+        return if (finished && i > 0) Triple(d.chapters[i - 1], 0, "Continue · ${d.chapters[i - 1].name}")
+        else Triple(d.chapters[i], last.page, "Resume · ${last.chapterName}")
+    }
+    val first = d.chapters.last()
+    return Triple(first, 0, "Start · ${first.name}")
 }
