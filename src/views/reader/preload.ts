@@ -42,32 +42,14 @@ function warm(urls: string[]) {
   keep.splice(0, Math.max(0, keep.length - 4 * NEXT_IMAGES));
 }
 
-/** "series-chapter-44-5-eng-li" -> "44-5": the chapter part of an id, as it appears in image URLs. */
-const chapterKey = (id: string) => id.match(/-chapter-(.+?)(?:-eng.*)?$/i)?.[1];
-
-/**
- * First image URLs of `nextId` guessed from the current chapter (".../chapter-942/0.jpg" ->
- * ".../chapter-943/0.jpg"), without asking the site. Empty when the current URLs do not follow the pattern.
- */
-function guessFirstImages(id: string, pages: string[], nextId: string): string[] {
-  const cur = chapterKey(id);
-  const next = chapterKey(nextId);
-  if (!cur || !next) return [];
-  const from = `/chapter-${cur}/`;
-  return pages
-    .slice(0, NEXT_IMAGES)
-    .filter((u) => u.includes(from))
-    .map((u) => u.replace(from, `/chapter-${next}/`));
-}
-
 /**
  * Gets the next chapter ready while the current one is being finished: its page list and its first
- * images, so that opening it is instant. When the page list must not be fetched (signed in and unread,
- * see `mayFetchReaderPage`), only the first images are fetched, from guessed URLs on the image host.
+ * images, so that opening it is instant. Nothing is fetched when the page list must not be
+ * (signed in and unread, see `mayFetchReaderPage`): image URLs cannot be known without it.
  */
-export function preloadNextChapter(slug: string, id: string, pages: string[], nextId: string) {
+export function preloadNextChapter(slug: string, nextId: string) {
   if (!navigator.onLine || dl.isDownloaded(nextId)) return;
-  if (!mayFetchReaderPage(slug, nextId)) return warm(guessFirstImages(id, pages, nextId));
+  if (!mayFetchReaderPage(slug, nextId)) return;
   const hit = ready.get(nextId);
   if (hit && Date.now() - hit.at < TTL) return;
   const data = chapter(nextId);

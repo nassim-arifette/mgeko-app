@@ -128,7 +128,7 @@ export async function readerView({ el, params }: Ctx) {
     resumePage,
     onPage(n) {
       preloadPages(pagesEl, n);
-      if (n >= pages.length * 0.6 && data.next && !offline) preloadNextChapter(slug, id, pages, data.next);
+      if (n >= pages.length * 0.6 && data.next && !offline) preloadNextChapter(slug, data.next);
     },
     onEnd: () => bars.set(false),
   });
