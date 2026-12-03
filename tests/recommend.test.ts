@@ -303,6 +303,17 @@ describe('engine', () => {
     expect(ctx.calls.filter((c) => c.startsWith('suggest'))).toEqual([]);
   });
 
+  it('asks AniList again when the user linked the series to another entry', async () => {
+    const asked: (number | undefined)[] = [];
+    const ctx = context({ external: async (seeds) => (asked.push(...seeds.map((s) => s.externalId)), seeds.map((s) => ({ id: s.externalId ?? 2, features: {}, recs: [] }))) });
+    await similar(ctx, seed, 10);
+    await similar(ctx, seed, 10);
+    await similar(ctx, { ...seed, externalId: 2 }, 10);
+    await similar(ctx, { ...seed, externalId: 77 }, 10);
+    await similar(ctx, { ...seed, externalId: 77 }, 10);
+    expect(asked).toEqual([undefined, 77]);
+  });
+
   it('puts the site picks forward', async () => {
     const plain = slugs(await similar(context(), { ...seed, genres: ['Action'] }, 10));
     expect(plain).not.toContain('weak-murim');

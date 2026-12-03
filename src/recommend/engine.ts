@@ -268,7 +268,9 @@ async function externalOf(ctx: Context, seeds: SeedRef[]): Promise<Map<string, E
   const out = new Map<string, External>();
   const missing: SeedRef[] = [];
   for (const s of seeds) {
-    const known = ctx.memory.external(s.slug);
+    let known = ctx.memory.external(s.slug);
+    // The user linked the series to another AniList entry since: what was remembered is about the wrong one.
+    if (s.externalId && known !== undefined && known?.id !== s.externalId) known = undefined;
     if (known) out.set(s.slug, known);
     else if (known === undefined) missing.push(s);
   }
