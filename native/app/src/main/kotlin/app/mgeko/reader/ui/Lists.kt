@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -118,10 +119,13 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     var type by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
     var genres by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var excluded by rememberSaveable { mutableStateOf(listOf<String>()) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
-    fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, safeMode = app.prefs.settings.value.safeMode)
+    val recent by app.prefs.recentSearches.collectAsState()
+    val open = { slug: String -> if (query.isNotBlank()) scope.launch { app.prefs.pushRecentSearch(query) }; onManga(slug) }
+    fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, excludeGenres = excluded, safeMode = app.prefs.settings.value.safeMode)
 
-    LaunchedEffect(query, sort, type, status, genres) {
+    LaunchedEffect(query, sort, type, status, genres, excluded) {
         if (query.isNotEmpty()) delay(350)
         state = Load.Busy
         state = try {
@@ -149,7 +153,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
         OutlinedTextField(query, { query = it }, placeholder = { Text("Search series") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                val n = genres.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1)
+                val n = genres.size + excluded.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1)
                 FilterChip(showFilters || n > 0, { showFilters = !showFilters }, { Text(if (n > 0) "Filters · $n" else "Filters") })
             }
             items(Catalogue.SORTS) { (id, label) -> FilterChip(sort == id, { sort = id; scope.launch { grid.scrollToItem(0) } }, { Text(label) }) }
@@ -162,12 +166,25 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
                 items(Catalogue.STATUSES) { (id, label) -> FilterChip(status == id, { status = id }, { Text(label) }) }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(Catalogue.GENRES) { g -> FilterChip(g in genres, { genres = if (g in genres) genres - g else genres + g }, { Text(g) }) }
+                // One tap includes a genre, a second excludes it, a third clears it.
+                items(Catalogue.GENRES) { g ->
+                    FilterChip(g in genres || g in excluded, {
+                        when (g) {
+                            in genres -> { genres = genres - g; excluded = excluded + g }
+                            in excluded -> excluded = excluded - g
+                            else -> genres = genres + g
+                        }
+                    }, { Text(if (g in excluded) "Not $g" else g) })
+                }
             }
+        }
+        if (query.isEmpty() && recent.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(recent) { q -> AssistChip({ query = q }, { Text(q) }) }
+            item { AssistChip({ scope.launch { app.prefs.clearRecentSearches() } }, { Text("Clear") }) }
         }
         LoadBox(state, { query = query.trim() + " " }) {
             MangaGrid(state = grid) {
-                items(items, key = { it.slug }) { m -> MangaTile(m.title, m.cover, m.latest ?: m.rating?.let { "★ $it" }, m.badge) { onManga(m.slug) } }
+                items(items, key = { it.slug }) { m -> MangaTile(m.title, m.cover, m.latest ?: m.rating?.let { "★ $it" }, m.badge) { open(m.slug) } }
                 if (items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No series found.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
