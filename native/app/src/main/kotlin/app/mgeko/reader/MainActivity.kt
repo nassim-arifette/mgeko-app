@@ -26,13 +26,14 @@ import app.mgeko.reader.ui.HomeScreen
 import app.mgeko.reader.ui.LibraryScreen
 import app.mgeko.reader.ui.MangaScreen
 import app.mgeko.reader.ui.MgekoTheme
+import app.mgeko.reader.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as App
-        val tabs = listOf("home" to "Home", "browse" to "Browse", "library" to "Library", "history" to "History")
+        val tabs = listOf("home" to "Home", "browse" to "Browse", "library" to "Library", "history" to "History", "settings" to "Settings")
         setContent {
             val settings by app.prefs.settings.collectAsState()
             MgekoTheme(settings.theme) {
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
                             composable("browse") { BrowseScreen(app, openManga) }
                             composable("library") { LibraryScreen(app, openManga) }
                             composable("history") { HistoryScreen(app, openManga, read) }
+                            composable("settings") { SettingsScreen(app) }
                             composable("manga/{slug}") { MangaScreen(app, it.arguments?.getString("slug").orEmpty(), read) }
                         }
                     }
