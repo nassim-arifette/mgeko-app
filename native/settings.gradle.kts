@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "mgeko"
 include(":app")
+include(":baselineprofile")

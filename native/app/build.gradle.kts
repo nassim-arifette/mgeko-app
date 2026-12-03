@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
+    id("androidx.baselineprofile")
 }
 
 // MAJOR.MINOR.PATCH -> versionCode MAJOR*10000 + MINOR*100 + PATCH, the scheme the updater relies on.
@@ -78,6 +79,7 @@ dependencies {
     implementation("androidx.work:work-runtime:2.12.0")
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    baselineProfile(project(":baselineprofile"))
 
     implementation("androidx.room:room-runtime:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
