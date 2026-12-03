@@ -331,6 +331,18 @@ describe('engine', () => {
     expect(open).toContain('hidden-adult');
   });
 
+  it('asks about a tag again without safe mode when it was empty in safe mode', async () => {
+    const ctx = context({ browse: async (f) => (ctx.calls.push(`browse ${f}`), { items: f === 'smut' ? [] : (lists[f] ?? []), total: f === 'smut' ? 0 : 3000 }) });
+    await similar(ctx, { ...seed, genres: ['Action', 'Smut'] }, 10);
+    ctx.calls.length = 0;
+    ctx.safe = false;
+    await similar(ctx, { ...seed, genres: ['Action', 'Smut'] }, 10);
+    expect(ctx.calls).toContain('browse smut');
+    ctx.calls.length = 0;
+    await similar(ctx, { ...seed, genres: ['Action', 'Smut'] }, 10);
+    expect(ctx.calls).not.toContain('browse smut');
+  });
+
   const entries: UserEntry[] = [
     { slug: 'owned', title: 'Owned', alt: [], genres: ['Action', 'Murim'], bookmarked: true, read: 50, stars: 5 },
     { slug: 'dropped', title: 'Dropped', alt: [], genres: ['Smut'], bookmarked: false, read: 2, stars: 1 },

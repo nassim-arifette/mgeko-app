@@ -179,7 +179,8 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
   const addPage = (feature: string, page: { items: MangaCard[]; total: number } | null) => {
     if (!page) return;
     answered = true;
-    memory.saveTotal(feature, page.total);
+    // Nothing in safe mode says nothing about the tag without it: an empty tag is only remembered as such outside safe mode.
+    if (page.total > 0 || !ctx.safe) memory.saveTotal(feature, page.total);
     for (const card of page.items) {
       const e = pool.get(card.slug);
       if (!e) continue;
