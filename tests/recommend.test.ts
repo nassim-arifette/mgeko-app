@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseRecommendations, type MangaCard } from '../src/api';
-import { buildQuery, parseLookup, pickMedia, seedNames } from '../src/recommend/anilist';
-import { forYou, pickSuggestion, similar, taste, topTastes, type Context, type Memory, type SeriesMeta, type UserEntry } from '../src/recommend/engine';
+import { forYou, similar, taste, topTastes, type Context, type Memory, type SeriesMeta, type UserEntry } from '../src/recommend/engine';
 import {
-  combineExternal,
   estimateVotes,
-  externalFeatures,
   featuresOf,
   isAdult,
   match,
@@ -13,7 +10,6 @@ import {
   quality,
   rankCandidates,
   rarity,
-  recommendationStrength,
   scoreCandidate,
   seriesFeatures,
   seriesWeight,
@@ -51,13 +47,6 @@ describe('rating', () => {
     expect(weightedRating({ rating: 4.7, views: 8_000_000 })).toBeGreaterThan(weightedRating({ rating: 4.7, views: 100_000 }));
   });
 
-  it('counts the AniList score without letting it override a well-voted site rating', () => {
-    const site = weightedRating({ rating: 4.7, votes: 1000 });
-    expect(Math.abs(weightedRating({ rating: 4.7, votes: 1000, externalScore: 60, externalPopularity: 100_000 }) - site)).toBeLessThan(0.1);
-    expect(weightedRating({ externalScore: 88, externalPopularity: 30_000 })).toBeGreaterThan(4.4);
-    expect(weightedRating({ externalScore: 55, externalPopularity: 30_000 })).toBeLessThan(3.4);
-  });
-
   it('makes a 4.7 clearly beat a 3.9 at the same closeness', () => {
     expect(quality(2)).toBe(0);
     expect(quality(5)).toBe(1);
@@ -85,18 +74,8 @@ describe('genres and tags', () => {
     expect(match(['romance'], profile, totals)).toBe(0);
   });
 
-  it('maps AniList tags to the site names, without weak or spoiler tags', () => {
-    const f = externalFeatures(
-      ['Action', 'Sci-Fi'],
-      [
-        { name: 'Wuxia', rank: 90 },
-        { name: 'Time Loop', rank: 40 },
-        { name: 'Revenge', rank: 95, spoiler: true },
-        { name: 'Unknown Tag', rank: 99 },
-      ],
-    );
-    expect(f).toEqual({ action: 1, 'sci fi': 1, murim: 0.9, wuxia: 0.9 });
-    expect(seriesFeatures(['Action', 'Manhwa'], { murim: 0.9, action: 0.5 })).toEqual({ action: 1, manhwa: 1, murim: 0.9 });
+  it('gives every site genre and tag the same weight', () => {
+    expect(seriesFeatures(['Action', 'Manhwa', 'action'])).toEqual({ action: 1, manhwa: 1 });
   });
 });
 
@@ -145,69 +124,12 @@ describe('ranking', () => {
     expect(ranked).toEqual(['close-great', 'close-few-votes', 'close-poor', 'a', 'b']);
   });
 
-  it('counts recommendations by readers', () => {
-    expect(recommendationStrength(0)).toBe(0);
-    expect(recommendationStrength(20)).toBe(0.5);
-    expect(recommendationStrength(2000)).toBeGreaterThan(0.95);
-    expect(combineExternal([])).toBe(0);
-    expect(combineExternal([{ weight: 10, strength: 0.8 }])).toBeCloseTo(0.8);
-    expect(
-      combineExternal([
-        { weight: 10, strength: 0 },
-        { weight: 5, strength: 0.8 },
-      ]),
-    ).toBeCloseTo(0.4);
-    expect(
-      combineExternal([
-        { weight: 10, strength: 0.8 },
-        { weight: 10, strength: 0.8 },
-      ]),
-    ).toBe(1);
+  it('counts the recommendations of the site', () => {
     const base = { slug: 'x', features: ['action'], rating: 4.2, votes: 100 };
     const plain = scoreCandidate(base, { action: 1 }, {});
-    expect(scoreCandidate({ ...base, external: 0.9 }, { action: 1 }, {}).score).toBeGreaterThan(plain.score);
-    expect(scoreCandidate({ ...base, sitePicks: 3 }, { action: 1 }, {}).score).toBeGreaterThan(plain.score);
-  });
-});
-
-describe('AniList lookup', () => {
-  const media = (id: number, english: string, extra: object = {}) => ({ id, title: { english, romaji: english + ' (romaji)' }, synonyms: [], ...extra });
-
-  it('only accepts an entry with the same title', () => {
-    const results = [media(1, 'Solo Leveling: Ragnarok'), media(2, 'Solo Leveling')];
-    expect(pickMedia(['Solo Leveling'], results)?.id).toBe(2);
-    expect(pickMedia(['Solo Farming'], results)).toBeUndefined();
-    expect(seedNames('Solo Leveling (Official)', 'Na Honjaman Level Up, I Level Up Alone')[0]).toBe('Solo Leveling');
-  });
-
-  it('asks for every series in one request and reads the answer back in order', () => {
-    const seeds = [
-      { slug: 'a', title: 'Solo Leveling', alt: [] },
-      { slug: 'b', title: 'Nothing Like It', alt: [] },
-    ];
-    const { query, variables } = buildQuery(seeds);
-    expect(query.match(/Page\(/g)).toHaveLength(2);
-    expect(Object.values(variables)).toContain('Solo Leveling');
-    const key = (i: number) => [...query.matchAll(/(\w+):\s*Page\(/g)][i][1];
-    const found = parseLookup(seeds, {
-      [key(0)]: {
-        media: [
-          media(2, 'Solo Leveling', {
-            averageScore: 85,
-            popularity: 90_000,
-            genres: ['Action'],
-            tags: [{ name: 'Dungeon', rank: 90 }],
-            recommendations: { nodes: [{ rating: 300, mediaRecommendation: media(9, 'Omniscient Reader') }] },
-          }),
-        ],
-      },
-      [key(1)]: { media: [media(5, 'Something Else')] },
-    });
-    expect(found[1]).toBeNull();
-    expect(found[0]).toMatchObject({ id: 2, score: 85, popularity: 90_000, features: { action: 1, dungeon: 0.9 } });
-    expect(found[0]?.recs[0]).toMatchObject({ id: 9, votes: 300 });
-    expect(found[0]?.recs[0].names).toContain('Omniscient Reader');
-    expect(parseLookup(seeds, null)).toEqual([null, null]);
+    const once = scoreCandidate({ ...base, sitePicks: 1 }, { action: 1 }, {});
+    expect(once.score).toBeGreaterThan(plain.score);
+    expect(scoreCandidate({ ...base, sitePicks: 4 }, { action: 1 }, {}).score).toBeGreaterThan(once.score);
   });
 });
 
@@ -220,23 +142,16 @@ describe('engine', () => {
   };
   const details: Record<string, SeriesMeta> = {
     'great-murim': { title: 'Great Murim', cover: '', genres: ['Action', 'Murim'], rating: 4.7, votes: 800 },
-    'omniscient-reader': { title: 'Omniscient Reader', cover: '', genres: ['Action', 'Fantasy'], rating: 4.5, votes: 200 },
     'weak-murim': { title: 'Weak Murim', cover: '', genres: ['Murim'], rating: 3.5, votes: 90 },
     'hidden-adult': { title: 'Hidden Adult', cover: '', genres: ['Action', 'Smut'], rating: 4.9, votes: 900 },
   };
 
   function memory(): Memory {
     const meta = new Map<string, SeriesMeta>();
-    const external = new Map();
-    const slugs = new Map<number, string | null>();
     const totals: Record<string, number> = {};
     return {
       meta: (s) => meta.get(s),
       saveMeta: (s, m) => void meta.set(s, m),
-      external: (s) => external.get(s),
-      saveExternal: (s, e) => void external.set(s, e),
-      slugOf: (id) => slugs.get(id),
-      saveSlugOf: (id, s) => void slugs.set(id, s),
       totals: () => totals,
       saveTotal: (f, n) => void (totals[f] = n),
     };
@@ -250,68 +165,27 @@ describe('engine', () => {
       memory: memory(),
       sources: {
         browse: async (f, sort) => (calls.push(`browse ${f} ${sort}`), { items: lists[f] ?? [], total: f === 'murim' ? 150 : 3000 }),
-        suggest: async (term) => (
-          calls.push(`suggest ${term}`),
-          term === 'Omniscient Reader'
-            ? [{ slug: 'omniscient-reader', title: 'Omniscient Reader', cover: '' }]
-            : term === 'Hidden Adult'
-              ? [{ slug: 'hidden-adult', title: 'Hidden Adult', cover: '' }]
-              : []
-        ),
         detail: async (slug) => {
           calls.push(`detail ${slug}`);
           if (!details[slug]) throw new Error('offline');
           return details[slug];
         },
         sitePicks: async () => [],
-        external: async (seeds) =>
-          seeds.map(() => ({
-            id: 2,
-            features: { dungeon: 0.9 },
-            score: 85,
-            popularity: 90_000,
-            recs: [
-              { id: 9, names: ['Omniscient Reader'], votes: 300, score: 88, popularity: 80_000 },
-              { id: 10, names: ['Hidden Adult'], votes: 500 },
-              { id: 11, names: ['Flagged'], votes: 900, adult: true },
-            ],
-          })),
         ...over,
       },
     };
   }
 
-  const seed = { slug: 'seed', id: 7, title: 'Seed', alt: [], genres: ['Action', 'Murim'] };
+  const seed = { slug: 'seed', id: 7, genres: ['Action', 'Murim'] };
   const slugs = (items: MangaCard[]) => items.map((m) => m.slug);
 
-  it('ranks similar series by shared tags and rating, with what AniList readers recommend', async () => {
-    const out = slugs(await similar(context(), seed, 10));
-    expect(out.slice(0, 2).sort()).toEqual(['great-murim', 'omniscient-reader']);
-    expect(out.indexOf('great-action')).toBeLessThan(out.indexOf('weak-action'));
-    expect(out).not.toContain('seed');
-  });
-
-  it('keeps working without the external source', async () => {
-    const ctx = context({
-      external: async () => {
-        throw new Error('AniList HTTP 403');
-      },
-    });
+  it('ranks similar series by shared tags and rating', async () => {
+    const ctx = context();
     const out = slugs(await similar(ctx, seed, 10));
     expect(out[0]).toBe('great-murim');
-    expect(out).not.toContain('omniscient-reader');
-    expect(ctx.calls.filter((c) => c.startsWith('suggest'))).toEqual([]);
-  });
-
-  it('asks AniList again when the user linked the series to another entry', async () => {
-    const asked: (number | undefined)[] = [];
-    const ctx = context({ external: async (seeds) => (asked.push(...seeds.map((s) => s.externalId)), seeds.map((s) => ({ id: s.externalId ?? 2, features: {}, recs: [] }))) });
-    await similar(ctx, seed, 10);
-    await similar(ctx, seed, 10);
-    await similar(ctx, { ...seed, externalId: 2 }, 10);
-    await similar(ctx, { ...seed, externalId: 77 }, 10);
-    await similar(ctx, { ...seed, externalId: 77 }, 10);
-    expect(asked).toEqual([undefined, 77]);
+    expect(out.indexOf('great-action')).toBeLessThan(out.indexOf('weak-action'));
+    expect(out).not.toContain('seed');
+    expect(ctx.calls).toContain('detail great-murim');
   });
 
   it('puts the site picks forward', async () => {
@@ -323,12 +197,15 @@ describe('engine', () => {
     expect(out.indexOf('weak-murim')).toBeLessThan(out.indexOf('weak-action'));
   });
 
-  it('hides adult series in safe mode, including the ones AniList does not flag', async () => {
-    const safe = slugs(await similar(context(), { ...seed, genres: ['Action', 'Smut'] }, 10));
+  it('hides adult series in safe mode, including site picks whose tags say so', async () => {
+    const picks = { sitePicks: async () => [card('hidden-adult', 4.9), card('unknown-pick', 4.9)] };
+    const safe = slugs(await similar(context(picks), { ...seed, genres: ['Action', 'Smut'] }, 10));
     expect(safe).not.toContain('hidden-adult');
+    expect(safe).not.toContain('unknown-pick');
     expect(safe).not.toContain('adult-one');
-    const open = slugs(await similar(context({}, false), { ...seed, genres: ['Action', 'Smut'] }, 10));
+    const open = slugs(await similar(context(picks, false), { ...seed, genres: ['Action', 'Smut'] }, 10));
     expect(open).toContain('hidden-adult');
+    expect(open).toContain('unknown-pick');
   });
 
   it('asks about a tag again without safe mode when it was empty in safe mode', async () => {
@@ -344,8 +221,8 @@ describe('engine', () => {
   });
 
   const entries: UserEntry[] = [
-    { slug: 'owned', title: 'Owned', alt: [], genres: ['Action', 'Murim'], bookmarked: true, read: 50, stars: 5 },
-    { slug: 'dropped', title: 'Dropped', alt: [], genres: ['Smut'], bookmarked: false, read: 2, stars: 1 },
+    { slug: 'owned', genres: ['Action', 'Murim'], bookmarked: true, read: 50, stars: 5 },
+    { slug: 'dropped', genres: ['Smut'], bookmarked: false, read: 2, stars: 1 },
   ];
 
   it('never proposes what the user already has', async () => {
@@ -354,20 +231,13 @@ describe('engine', () => {
     expect(out).toContain('great-murim');
     expect(out).not.toContain('owned');
     expect(out).not.toContain('great-action');
-    expect(topTastes(taste(ctx, entries), 2)).toEqual(['action', 'murim']);
+    expect(topTastes(taste(entries), 2)).toEqual(['action', 'murim']);
   });
 
   it('proposes nothing before it knows the taste, and bounds its requests', async () => {
     const ctx = context();
-    expect(await forYou(ctx, [{ slug: 'x', title: 'X', alt: [], genres: [], bookmarked: false, read: 0 }], new Set(['x']), 10)).toEqual([]);
+    expect(await forYou(ctx, [{ slug: 'x', genres: [], bookmarked: false, read: 0 }], new Set(['x']), 10)).toEqual([]);
     await forYou(ctx, entries, new Set(['owned', 'dropped']), 10);
-    expect(ctx.calls.length).toBeLessThanOrEqual(30);
-  });
-
-  it('only maps a recommendation to a series with the same title', () => {
-    const results = [{ slug: 'a', title: 'Solo Leveling: Ragnarok', cover: '' }];
-    expect(pickSuggestion(['Solo Leveling'], results)).toBeUndefined();
-    expect(pickSuggestion(['Solo Leveling', 'Solo Leveling: Ragnarok'], results)?.slug).toBe('a');
-    expect(pickSuggestion(['Solo Leveling'], [{ slug: 'b', title: 'Solo Leveling (Official)', cover: '' }])?.slug).toBe('b');
+    expect(ctx.calls.length).toBeLessThanOrEqual(20);
   });
 });

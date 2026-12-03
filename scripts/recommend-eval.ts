@@ -1,6 +1,6 @@
 /**
- * Compares the recommendations of the current engine with the ranking it replaced, on live data from the site and AniList.
- * Run: npx vite-node scripts/recommend-eval.ts [--no-external]
+ * Compares the recommendations of the current engine with the ranking it replaced, on live data from the site.
+ * Run: npx vite-node scripts/recommend-eval.ts
  * Responses are kept in .cache/recommend-eval/ so a second run asks nothing again; delete the folder for fresh data.
  */
 import { createHash } from 'node:crypto';
@@ -9,8 +9,7 @@ import { JSDOM } from 'jsdom';
 
 (globalThis as { DOMParser?: unknown }).DOMParser = new JSDOM('').window.DOMParser;
 
-const { browseQuery, parseBrowse, parseManga, parseRecommendations, parseSuggest, GENRES } = await import('../src/api');
-const { buildQuery, parseLookup, seedNames } = await import('../src/recommend/anilist');
+const { browseQuery, parseBrowse, parseManga, parseRecommendations, GENRES } = await import('../src/api');
 const engine = await import('../src/recommend/engine');
 type MangaCard = import('../src/api').MangaCard;
 type Memory = import('../src/recommend/engine').Memory;
@@ -19,7 +18,6 @@ type Context = import('../src/recommend/engine').Context;
 const SITE = 'https://www.mgeko.cc';
 const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Mobile Safari/537.36';
 const DIR = '.cache/recommend-eval';
-const useExternal = !process.argv.includes('--no-external');
 mkdirSync(DIR, { recursive: true });
 let requests = 0;
 
@@ -46,16 +44,10 @@ const picks = async (id: number) => parseRecommendations(JSON.parse(await site(`
 
 function memory(): Memory {
   const meta = new Map(),
-    external = new Map(),
-    slugs = new Map(),
     totals: Record<string, number> = {};
   return {
     meta: (s) => meta.get(s),
     saveMeta: (s, m) => void meta.set(s, m),
-    external: (s) => external.get(s),
-    saveExternal: (s, e) => void external.set(s, e),
-    slugOf: (id) => slugs.get(id),
-    saveSlugOf: (id, s) => void slugs.set(id, s),
     totals: () => totals,
     saveTotal: (f, n) => void (totals[f] = n),
   };
@@ -67,22 +59,11 @@ function context(): Context {
     memory: memory(),
     sources: {
       browse: (f, sort) => browse(f, sort),
-      suggest: async (term) => parseSuggest(await site(`/autocomplete?term=${encodeURIComponent(term)}`)),
       detail: async (slug) => {
         const d = await detail(slug);
         return { title: d.title, cover: d.cover, genres: d.genres, rating: d.rating ?? undefined, votes: d.ratingCount ?? undefined };
       },
       sitePicks: picks,
-      external: async (seeds) => {
-        if (!useExternal) throw new Error('external sources disabled');
-        const body = JSON.stringify(buildQuery(seeds));
-        const text = await cached('anilist ' + body, async () => {
-          const r = await fetch('https://graphql.anilist.co', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body });
-          if (!r.ok) throw new Error(`AniList HTTP ${r.status}`);
-          return r.text();
-        });
-        return parseLookup(seeds, JSON.parse(text).data);
-      },
     },
   };
 }
@@ -181,20 +162,13 @@ for (const slug of SERIES) {
   if (!d) continue;
   console.log(`\n## Similar to ${d.title} — ${d.rating} (${d.ratingCount} votes) [${d.genres.join(', ')}]`);
   await show('Before', await oldSimilar(d, N));
-  const [title, ...alt] = seedNames(d.title, d.altTitle);
-  await show('After', await engine.similar(context(), { slug, id: d.id, title, alt, genres: d.genres }, N));
+  await show('After', await engine.similar(context(), { slug, id: d.id, genres: d.genres }, N));
 }
 
 console.log(`\n## For you — library: ${LIBRARY.map((r) => `${r.slug}${r.stars ? ` (${r.stars}★)` : ''}`).join(', ')}`);
 await show('Before', await oldForYou(LIBRARY, N));
-const entries = await Promise.all(
-  LIBRARY.map(async (r) => {
-    const d = await detail(r.slug);
-    const [title, ...alt] = seedNames(d.title, d.altTitle);
-    return { ...r, title, alt, genres: d.genres };
-  }),
-);
+const entries = await Promise.all(LIBRARY.map(async (r) => ({ ...r, genres: (await detail(r.slug)).genres })));
 const ctx = context();
 await show('After', await engine.forYou(ctx, entries, new Set(LIBRARY.map((r) => r.slug)), N));
-console.log(`\nBased on: ${engine.topTastes(engine.taste(ctx, entries), 5).join(' · ')}`);
-console.log(`\n${requests} requests sent (the rest came from ${DIR}); external sources ${useExternal ? 'on' : 'off'}.`);
+console.log(`\nBased on: ${engine.topTastes(engine.taste(entries), 5).join(' · ')}`);
+console.log(`\n${requests} requests sent (the rest came from ${DIR}).`);
