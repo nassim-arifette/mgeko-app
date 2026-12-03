@@ -1,5 +1,5 @@
 import { syncStatusBar } from './theme';
-import { expire } from './http';
+import { expire, ios } from './http';
 import { logError } from './log';
 import { icon } from './ui';
 
@@ -160,6 +160,43 @@ function initPullToRefresh() {
   window.addEventListener('touchcancel', () => void end());
 }
 
+/** iOS has no back button: a swipe to the right from the left screen edge presses the screen's back control, as in native apps. Not over the paged reader, where the same swipe turns the page. */
+function initEdgeSwipeBack() {
+  const EDGE = 24;
+  const DISTANCE = 70;
+  let startX = 0;
+  let startY = 0;
+  let active = false;
+  window.addEventListener(
+    'touchstart',
+    (e) => {
+      const t = e.touches[0];
+      active = e.touches.length === 1 && t.clientX <= EDGE && !(e.target as Element | null)?.closest?.('input, textarea, select, #track, .pages.paged');
+      startX = t.clientX;
+      startY = t.clientY;
+    },
+    { passive: true },
+  );
+  window.addEventListener(
+    'touchmove',
+    (e) => {
+      if (active && e.touches.length !== 1) active = false;
+    },
+    { passive: true },
+  );
+  window.addEventListener('touchend', (e) => {
+    if (!active) return;
+    active = false;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - startX;
+    if (dx < DISTANCE || Math.abs(t.clientY - startY) > dx / 2) return;
+    const sheet = document.querySelector<HTMLElement>('.sheet-backdrop');
+    if (sheet) sheet.click();
+    else document.querySelector<HTMLElement>('#app #back')?.click();
+  });
+  window.addEventListener('touchcancel', () => (active = false));
+}
+
 /** Re-runs the current view from scratch. */
 export function reload() {
   scrolls.delete(current);
@@ -170,6 +207,7 @@ export function reload() {
 export function start() {
   window.addEventListener('hashchange', render);
   initPullToRefresh();
+  if (ios) initEdgeSwipeBack();
   void render();
 }
 
