@@ -1,4 +1,5 @@
-import { invalidate } from './http';
+import { expire } from './http';
+import { logError } from './log';
 import { icon } from './ui';
 
 export type Cleanup = (() => void) | void;
@@ -145,10 +146,11 @@ function initPullToRefresh() {
     busy = true;
     ind.classList.add('spin');
     set(THRESHOLD);
-    invalidate();
+    // Ask the site again, but keep the cached pages in case it cannot be reached.
+    expire();
     window.dispatchEvent(new CustomEvent('mg:refresh'));
     if (currentRoute.refresh === 'reload') {
-      await reload().catch(() => undefined);
+      await reload().catch((e) => logError('router.refresh', e));
     } else await new Promise((r) => setTimeout(r, 700));
     ind.classList.remove('spin', 'on');
     set(0);

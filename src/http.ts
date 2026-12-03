@@ -1,4 +1,6 @@
 import { Capacitor, CapacitorHttp, CapacitorCookies } from '@capacitor/core';
+import { logError } from './log';
+import { STORES, idbGet, idbIndex, idbWrite, type WriteOp } from './storage';
 
 export const native = Capacitor.isNativePlatform();
 export const SITE = 'https://www.mgeko.cc';
@@ -22,17 +24,114 @@ export class HttpError extends Error {
   }
 }
 
-const cache = new Map<string, { at: number; body: string }>();
+/** A response younger than this is served without asking the site again. */
 const TTL = 5 * 60_000;
+/** Bounds of the in-memory cache. */
+const MEM_ENTRIES = 40;
+const MEM_CHARS = 8_000_000;
+/** Bounds of the copies kept on disk for the next launch and for offline use. */
+const DISK_ENTRIES = 150;
+const DISK_BODY_CHARS = 2_000_000;
+
+interface Cached {
+  at: number;
+  body: string;
+}
+/** Most recently used last. */
+const mem = new Map<string, Cached>();
+let memChars = 0;
+/** path -> time of the copy on disk. The copies themselves are read on demand. */
+const disk = new Map<string, number>();
+/** Paths whose last answer was an expired copy because the site could not be reached. */
+const stale = new Set<string>();
+/** Requests on their way; one that is invalidated meanwhile must not be cached. */
+const flying = new Set<{ path: string; dirty: boolean }>();
+/** Responses older than this must be checked with the site again, see `expire()`. */
+let expiredBefore = 0;
+/** False when IndexedDB is unusable: the cache then lives in memory only. */
+let diskEnabled = true;
+
+function write(ops: WriteOp[], context: string) {
+  if (diskEnabled) idbWrite(ops).catch((e) => logError(context, e));
+}
+
+/** Loads the list of responses kept on disk; until it resolves only the in-memory cache is used. */
+export async function initHttpCache(): Promise<void> {
+  try {
+    for (const [path, at] of await idbIndex(STORES.http, 'at')) if (!disk.has(path)) disk.set(path, at);
+  } catch (e) {
+    diskEnabled = false;
+    logError('http.cache load', e);
+  }
+}
+
+function dropMem(path: string) {
+  const old = mem.get(path);
+  if (!old) return;
+  memChars -= old.body.length;
+  mem.delete(path);
+}
+
+function remember(path: string, c: Cached) {
+  dropMem(path);
+  mem.set(path, c);
+  memChars += c.body.length;
+  for (const k of mem.keys()) {
+    if (mem.size <= MEM_ENTRIES && memChars <= MEM_CHARS) break;
+    if (k !== path) dropMem(k);
+  }
+}
+
+function store(path: string, c: Cached, persist: boolean) {
+  remember(path, c);
+  if (!diskEnabled || (!persist && !disk.has(path))) return;
+  const ops: WriteOp[] = [];
+  if (c.body.length > DISK_BODY_CHARS) {
+    // Too big to keep: an older copy must not outlive it either.
+    if (!disk.delete(path)) return;
+    ops.push({ store: STORES.http, key: path });
+  } else {
+    disk.set(path, c.at);
+    ops.push({ store: STORES.http, key: path, value: c });
+    while (disk.size > DISK_ENTRIES) {
+      let oldest = path;
+      for (const [k, at] of disk) if (at < disk.get(oldest)!) oldest = k;
+      if (oldest === path) break;
+      disk.delete(oldest);
+      ops.push({ store: STORES.http, key: oldest });
+    }
+  }
+  write(ops, 'http.cache write');
+}
+
+/** Last known response for a path, whatever its age. */
+async function lookup(path: string): Promise<Cached | undefined> {
+  const hit = mem.get(path);
+  if (hit) return hit;
+  const at = disk.get(path);
+  if (at === undefined) return undefined;
+  try {
+    const c = await idbGet<Cached>(STORES.http, path);
+    // Invalidated or replaced while it was being read.
+    if (!c || disk.get(path) !== c.at) return mem.get(path);
+    if (!mem.has(path)) remember(path, c);
+    return c;
+  } catch (e) {
+    logError('http.cache read', e);
+    return undefined;
+  }
+}
+
+/** True when the site did not answer, as opposed to answering that the page is gone or the session expired. */
+function unreachable(e: unknown) {
+  return !(e instanceof HttpError) || e.status >= 500 || e.status === 403 || e.status === 429;
+}
 
 function siteUrl(path: string) {
   return native ? SITE + path : '/mg' + path;
 }
 
-export async function getText(path: string, opts: { fresh?: boolean } = {}): Promise<string> {
-  const hit = cache.get(path);
-  if (!opts.fresh && hit && Date.now() - hit.at < TTL) return hit.body;
-  let body: string;
+async function request(path: string): Promise<string> {
   if (native) {
     const r = await CapacitorHttp.get({
       url: SITE + path,
@@ -40,14 +139,59 @@ export async function getText(path: string, opts: { fresh?: boolean } = {}): Pro
       responseType: 'text',
     });
     if (r.status >= 400) throw new HttpError(r.status, path);
-    body = typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
-  } else {
-    const r = await fetch(siteUrl(path), { credentials: 'include' });
-    if (!r.ok) throw new HttpError(r.status, path);
-    body = await r.text();
+    return typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
   }
-  cache.set(path, { at: Date.now(), body });
+  const r = await fetch(siteUrl(path), { credentials: 'include' });
+  if (!r.ok) throw new HttpError(r.status, path);
+  return r.text();
+}
+
+/**
+ * GET a page of the site.
+ * - Default: a response younger than 5 minutes is reused (also across restarts). Otherwise the site is asked, and when it
+ *   cannot be reached (offline, network error, 5xx or anti-bot refusal) the last known response is returned instead,
+ *   whatever its age; `servedStale()` then tells so.
+ * - `fresh`: always asks the site and never falls back to a cached response.
+ */
+export async function getText(path: string, opts: { fresh?: boolean } = {}): Promise<string> {
+  const fresh = !!opts.fresh;
+  if (!fresh) {
+    const hit = await lookup(path);
+    if (hit && hit.at > expiredBefore && Date.now() - hit.at < TTL) {
+      remember(path, hit);
+      stale.delete(path);
+      return hit.body;
+    }
+    if (hit && !navigator.onLine) {
+      stale.add(path);
+      return hit.body;
+    }
+  }
+  const flight = { path, dirty: false };
+  flying.add(flight);
+  let body: string;
+  try {
+    body = await request(path);
+  } catch (e) {
+    const hit = !fresh && !flight.dirty && unreachable(e) ? await lookup(path) : undefined;
+    if (!hit || flight.dirty) throw e;
+    stale.add(path);
+    return hit.body;
+  } finally {
+    flying.delete(flight);
+  }
+  stale.delete(path);
+  if (!flight.dirty) store(path, { at: Date.now(), body }, !fresh);
   return body;
+}
+
+/**
+ * True when the last answer for a path starting with `prefix` was an expired copy served because the site was unreachable.
+ * Screens can use it to say that the content may be outdated; the account sync uses it to ignore such content.
+ */
+export function servedStale(prefix: string): boolean {
+  for (const p of stale) if (p.startsWith(prefix)) return true;
+  return false;
 }
 
 export async function getJSON<T>(path: string, opts: { fresh?: boolean } = {}): Promise<T> {
@@ -58,8 +202,31 @@ export async function getDoc(path: string, opts: { fresh?: boolean } = {}): Prom
   return new DOMParser().parseFromString(await getText(path, opts), 'text/html');
 }
 
+/**
+ * Makes every cached response due for a new request, while keeping it as the fallback when the site cannot be reached.
+ * This is what a user-requested refresh needs; `invalidate()` is for content known to be wrong.
+ */
+export function expire() {
+  expiredBefore = Date.now();
+}
+
+/** Forgets the cached responses, in memory and on disk, of every path starting with `prefix` (all of them by default). */
 export function invalidate(prefix = '') {
-  for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
+  for (const k of [...mem.keys()]) if (k.startsWith(prefix)) dropMem(k);
+  for (const k of [...stale]) if (k.startsWith(prefix)) stale.delete(k);
+  for (const f of flying) if (f.path.startsWith(prefix)) f.dirty = true;
+  const ops: WriteOp[] = [];
+  if (!prefix) {
+    ops.push({ store: STORES.http });
+    disk.clear();
+  } else {
+    for (const k of [...disk.keys()]) {
+      if (!k.startsWith(prefix)) continue;
+      disk.delete(k);
+      ops.push({ store: STORES.http, key: k });
+    }
+  }
+  write(ops, 'http.cache invalidate');
 }
 
 /** POST to the site; `form` sends application/x-www-form-urlencoded, `json` sends a JSON body. */

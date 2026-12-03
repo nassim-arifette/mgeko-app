@@ -3,7 +3,8 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Network } from '@capacitor/network';
 import { fetchImage, native, withFallbackHost } from './http';
-import { readSet, settings } from './store';
+import { logError } from './log';
+import { readSet, saveDownloadQueue, savedDownloadQueue, settings } from './store';
 import { setRemoteViewed } from './sync';
 
 const FILES_ROOT = 'Mgeko';
@@ -21,11 +22,12 @@ export async function waitingForWifi(): Promise<boolean> {
   if (!settings().wifiOnlyDownloads) return false;
   try {
     return (await Network.getStatus()).connectionType !== 'wifi';
-  } catch {
+  } catch (e) {
+    logError('downloads.network', e);
     return false;
   }
 }
-Network.addListener('networkStatusChange', () => void pump()).catch(() => undefined);
+Network.addListener('networkStatusChange', () => void pump()).catch((e) => logError('downloads.network', e));
 
 export interface DownloadedChapter {
   id: string;
@@ -110,8 +112,8 @@ export async function pageUrls(c: DownloadedChapter): Promise<string[]> {
 }
 
 export async function deleteDownloaded(id: string) {
-  const c = await getDownloaded(id).catch(() => undefined);
-  if (c?.dir) await Filesystem.rmdir({ path: c.dir, directory: Directory.Documents, recursive: true }).catch(() => undefined);
+  const c = await getDownloaded(id).catch((e) => void logError('downloads.delete', e));
+  if (c?.dir) await Filesystem.rmdir({ path: c.dir, directory: Directory.Documents, recursive: true }).catch((e) => logError('downloads.delete files', e));
   downloadedIds.delete(id);
   await tx(['chapters', 'pages'], 'readwrite', (t) => {
     t.objectStore('chapters').delete(id);
@@ -122,35 +124,41 @@ export async function deleteDownloaded(id: string) {
 
 // ---- Queue ---------------------------------------------------------------
 
-const QUEUE_KEY = 'mg.downloadQueue';
-/** The waiting list survives the app being closed; interrupted downloads start again. */
-const queue: QueueItem[] = (() => {
-  try {
-    return (JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]') as QueueItem[]).map((q) => ({ ...q, done: 0, total: 0, state: 'queued' as const, error: undefined }));
-  } catch {
-    return [];
-  }
-})();
-let savedQueue = '';
+const queue: QueueItem[] = [];
+let savedQueue = '[]';
 function persistQueue() {
-  const json = JSON.stringify(queue.map(({ id, mangaSlug, mangaTitle, cover, name }) => ({ id, mangaSlug, mangaTitle, cover, name })));
+  const items = queue.map(({ id, mangaSlug, mangaTitle, cover, name }) => ({ id, mangaSlug, mangaTitle, cover, name }));
+  const json = JSON.stringify(items);
   if (json === savedQueue) return;
   savedQueue = json;
-  try {
-    localStorage.setItem(QUEUE_KEY, json);
-  } catch {
-    // Storage full: the queue just won't survive a restart.
-  }
+  saveDownloadQueue(items);
 }
 let running = false;
 const listeners = new Set<() => void>();
 let downloadedIds = new Set<string>();
-listDownloaded().then((l) => {
-  downloadedIds = new Set(l.map((c) => c.id));
-  for (let i = queue.length - 1; i >= 0; i--) if (downloadedIds.has(queue[i].id)) queue.splice(i, 1);
-  emit();
-  if (queue.length) void pump();
-}).catch(() => undefined);
+let started = false;
+
+/**
+ * Restores the waiting list saved by the previous run (interrupted downloads start again) and resumes it.
+ * To call once the store is loaded.
+ */
+export function initDownloads() {
+  if (started) return;
+  started = true;
+  const saved = savedDownloadQueue();
+  savedQueue = JSON.stringify(saved);
+  for (const q of saved) if (!queue.some((x) => x.id === q.id)) queue.push({ ...q, done: 0, total: 0, state: 'queued' });
+  listDownloaded()
+    .then((l) => {
+      downloadedIds = new Set(l.map((c) => c.id));
+      for (let i = queue.length - 1; i >= 0; i--) if (downloadedIds.has(queue[i].id) && queue[i].state !== 'running') queue.splice(i, 1);
+    })
+    .catch((e) => logError('downloads.init', e))
+    .then(() => {
+      emit();
+      if (queue.length) void pump();
+    });
+}
 
 export function onDownloadsChange(fn: () => void) {
   listeners.add(fn);
@@ -205,6 +213,7 @@ async function pump() {
         queue.splice(queue.indexOf(item), 1);
         downloadedIds.add(item.id);
       } catch (e) {
+        logError(`downloads.chapter ${item.id}`, e);
         item.state = 'error';
         item.error = e instanceof Error ? e.message : String(e);
       }
