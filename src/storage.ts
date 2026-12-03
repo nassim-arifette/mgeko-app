@@ -10,6 +10,7 @@ export const LS = {
   session: 'mg.session',
   log: 'mg.log',
   feedChecked: 'mg.feedChecked',
+  trackers: 'mg.trackers',
 } as const;
 
 /**
