@@ -1,0 +1,146 @@
+package app.mgeko.reader.reader
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
+import com.davemorrissey.labs.subscaleview.ImageSource
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * One reader page per item, for both the vertical list and the pager. A page is a [SubsamplingScaleImageView]: it decodes the file
+ * by region, at the sample size the screen needs, so a 800x20000 webtoon strip costs a few screen-sized tiles instead of one
+ * 60 MB bitmap. Recycled items release their tiles, which bounds memory to the few pages around the viewport.
+ */
+class PageAdapter(
+    private val scope: CoroutineScope,
+    private val store: PageStore,
+    private val chapterId: String,
+    private val pages: List<String>,
+    private val paged: Boolean,
+    private val gap: Int,
+    private val onTap: () -> Unit,
+) : RecyclerView.Adapter<PageAdapter.Holder>() {
+    /** Height/width of the pages measured so far, so an item recycled and bound again keeps its place without a jump. */
+    private val ratios = FloatArray(pages.size)
+
+    init {
+        SubsamplingScaleImageView.setPreferredBitmapConfig(Bitmap.Config.RGB_565)
+    }
+
+    inner class Holder(val root: FrameLayout, val image: SubsamplingScaleImageView, val progress: ProgressBar, val error: TextView) : RecyclerView.ViewHolder(root) {
+        var job: Job? = null
+    }
+
+    override fun getItemCount() = pages.size
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+        val ctx = parent.context
+        val image = SubsamplingScaleImageView(ctx).apply {
+            if (paged) {
+                setMinimumScaleType(SubsamplingScaleImageView.SCALE_TYPE_CENTER_INSIDE)
+                setDoubleTapZoomDuration(200)
+                maxScale = 4f
+            } else {
+                // The list scrolls; the page itself only fills the width.
+                setMinimumScaleType(SubsamplingScaleImageView.SCALE_TYPE_CENTER_CROP)
+                isZoomEnabled = false
+                isPanEnabled = false
+                isQuickScaleEnabled = false
+            }
+            setMinimumTileDpi(160)
+            setOnClickListener { onTap() }
+        }
+        val progress = ProgressBar(ctx)
+        val error = TextView(ctx).apply {
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(48, 48, 48, 48)
+        }
+        val root = FrameLayout(ctx).apply {
+            layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (paged) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(progress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            addView(error, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            setOnClickListener { onTap() }
+        }
+        return Holder(root, image, progress, error)
+    }
+
+    private fun size(h: Holder, position: Int, parentWidth: Int) {
+        if (paged) return
+        val ratio = ratios[position].takeIf { it > 0f } ?: PLACEHOLDER_RATIO
+        val lp = h.root.layoutParams as RecyclerView.LayoutParams
+        val height = (parentWidth * ratio).toInt().coerceAtLeast(1)
+        lp.bottomMargin = gap
+        if (lp.height != height) {
+            lp.height = height
+            h.root.layoutParams = lp
+        }
+    }
+
+    override fun onBindViewHolder(h: Holder, position: Int) {
+        val width = (h.root.parent as? View)?.width?.takeIf { it > 0 } ?: h.root.resources.displayMetrics.widthPixels
+        size(h, position, width)
+        load(h, position, width)
+    }
+
+    private fun load(h: Holder, position: Int, width: Int) {
+        h.job?.cancel()
+        h.error.visibility = View.GONE
+        h.progress.visibility = View.VISIBLE
+        h.root.setOnClickListener { onTap() }
+        h.job = scope.launch {
+            try {
+                val page = store.get(chapterId, position, pages[position])
+                ratios[position] = page.height.toFloat() / page.width
+                if (h.bindingAdapterPosition != position) return@launch
+                size(h, position, width)
+                h.image.setOnImageEventListener(object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
+                    override fun onReady() {
+                        h.progress.visibility = View.GONE
+                    }
+
+                    override fun onImageLoadError(e: Exception) = fail(h, position, width)
+                })
+                h.image.setImage(ImageSource.uri(page.file.path).dimensions(page.width, page.height))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(h, position, width)
+            }
+        }
+    }
+
+    private fun fail(h: Holder, position: Int, width: Int) {
+        if (h.bindingAdapterPosition != position) return
+        h.progress.visibility = View.GONE
+        h.error.text = "Page ${position + 1} could not be loaded.\nTap to retry."
+        h.error.visibility = View.VISIBLE
+        h.root.setOnClickListener { load(h, position, width) }
+    }
+
+    override fun onViewRecycled(h: Holder) {
+        h.job?.cancel()
+        h.job = null
+        h.image.recycle()
+    }
+
+    /** Fetches the files of the pages after `position` so they are on disk before they scroll in. */
+    fun preload(position: Int, count: Int = 3) {
+        for (i in position + 1..minOf(position + count, pages.size - 1)) scope.launch { runCatching { store.get(chapterId, i, pages[i]) } }
+    }
+
+    companion object {
+        private const val PLACEHOLDER_RATIO = 1.4f
+    }
+}

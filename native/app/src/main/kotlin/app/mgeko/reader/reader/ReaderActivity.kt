@@ -1,0 +1,226 @@
+package app.mgeko.reader.reader
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
+import app.mgeko.reader.App
+import app.mgeko.reader.data.HistoryEntry
+import app.mgeko.reader.data.ReadChapter
+import app.mgeko.reader.site.ChapterData
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * The reader is plain Views, not Compose: a RecyclerView (vertical) or a ViewPager2 (paged) recycles a handful of page views,
+ * and each page decodes its image file by region.
+ */
+class ReaderActivity : ComponentActivity() {
+    private val app get() = application as App
+    private lateinit var root: FrameLayout
+    private lateinit var bars: View
+    private lateinit var title: TextView
+    private lateinit var counter: TextView
+    private lateinit var prev: TextView
+    private lateinit var next: TextView
+    private var content: View? = null
+    private var chapter: ChapterData? = null
+    private var position = 0
+    private var loading: Job? = null
+    private var cover = ""
+
+    private val store by lazy { PageStore(app.client, File(cacheDir, "pages"), File(filesDir, "downloads")) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        setContentView(root)
+        buildBars()
+        if (app.prefs.settings.value.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        cover = intent.getStringExtra(EXTRA_COVER).orEmpty()
+        position = savedInstanceState?.getInt("page") ?: intent.getIntExtra(EXTRA_PAGE, 0)
+        open(savedInstanceState?.getString("chapter") ?: intent.getStringExtra(EXTRA_CHAPTER)!!)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("chapter", chapter?.id ?: intent.getStringExtra(EXTRA_CHAPTER))
+        outState.putInt("page", position)
+    }
+
+    private fun label(text: String, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        setPadding(40, 32, 40, 32)
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildBars() {
+        title = label("") { finish() }.apply { maxLines = 1 }
+        counter = label("") {}
+        prev = label("‹ Previous") { chapter?.prev?.let(::switchTo) }
+        next = label("Next ›") { chapter?.next?.let(::switchTo) }
+        val mode = label("Mode") { cycleMode() }
+        val top = LinearLayout(this).apply {
+            setBackgroundColor(0xCC000000.toInt())
+            addView(label("←") { finish() })
+            addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(mode)
+        }
+        val bottom = LinearLayout(this).apply {
+            setBackgroundColor(0xCC000000.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            addView(prev)
+            addView(counter.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(next)
+        }
+        bars = FrameLayout(this).apply {
+            addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+            addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(bars) { _, insets ->
+            val b = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            top.setPadding(b.left, b.top, b.right, 0)
+            bottom.setPadding(b.left, 0, b.right, b.bottom)
+            insets
+        }
+        root.addView(bars)
+        showBars(false)
+    }
+
+    private fun showBars(show: Boolean) {
+        bars.visibility = if (show) View.VISIBLE else View.GONE
+        val c = WindowCompat.getInsetsController(window, root)
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (show) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun toggleBars() = showBars(bars.visibility != View.VISIBLE)
+
+    private fun switchTo(id: String) {
+        saveProgress()
+        position = 0
+        open(id)
+    }
+
+    private fun cycleMode() {
+        val order = listOf("vertical", "paged-ltr", "paged-rtl")
+        lifecycleScope.launch {
+            app.prefs.update { it.copy(readerMode = order[(order.indexOf(it.readerMode) + 1) % order.size]) }
+            chapter?.let(::show)
+        }
+    }
+
+    private fun message(text: String?, retry: (() -> Unit)? = null) {
+        content?.let(root::removeView)
+        content = if (text == null) ProgressBar(this) else label(if (retry != null) "$text\n\nTap to retry." else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
+        root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+    }
+
+    private fun open(id: String) {
+        loading?.cancel()
+        message(null)
+        loading = lifecycleScope.launch {
+            try {
+                val c = app.site.chapter(id)
+                if (c.pages.isEmpty()) return@launch message("This chapter has no pages.")
+                chapter = c
+                show(c)
+            } catch (e: Exception) {
+                message(e.message ?: "Could not load the chapter.") { open(id) }
+            }
+        }
+    }
+
+    private fun show(c: ChapterData) {
+        content?.let(root::removeView)
+        val s = app.prefs.settings.value
+        val paged = s.readerMode != "vertical"
+        position = position.coerceIn(0, c.pages.size - 1)
+        val gap = if (s.readerGap && !paged) (8 * resources.displayMetrics.density).toInt() else 0
+        val adapter = PageAdapter(lifecycleScope, store, c.id, c.pages, paged, gap, ::toggleBars)
+        content = if (paged) ViewPager2(this).apply {
+            layoutDirection = if (s.readerMode == "paged-rtl") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            this.adapter = adapter
+            offscreenPageLimit = 1
+            setCurrentItem(position, false)
+            registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+                override fun onPageSelected(p: Int) = moved(p, adapter)
+            })
+        } else RecyclerView(this).apply {
+            val lm = LinearLayoutManager(context)
+            layoutManager = lm
+            setHasFixedSize(true)
+            itemAnimator = null
+            // No extra hidden views are kept bound: a page leaving the screen frees its tiles at once.
+            setItemViewCacheSize(0)
+            this.adapter = adapter
+            lm.scrollToPositionWithOffset(position, 0)
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                    // The page under the middle of the screen is the one being read.
+                    val child = rv.findChildViewUnder(rv.width / 2f, rv.height / 2f) ?: return
+                    val p = rv.getChildAdapterPosition(child)
+                    if (p != RecyclerView.NO_POSITION && p != position) moved(p, adapter)
+                }
+            })
+        }
+        root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        title.text = "${c.mangaTitle} · ${c.name}"
+        prev.alpha = if (c.prev != null) 1f else 0.3f
+        next.alpha = if (c.next != null) 1f else 0.3f
+        moved(position, adapter)
+    }
+
+    private fun moved(p: Int, adapter: PageAdapter) {
+        position = p
+        val c = chapter ?: return
+        counter.text = "${p + 1} / ${c.pages.size}"
+        adapter.preload(p)
+        if (p >= c.pages.size - 2) lifecycleScope.launch { app.db.read().add(listOf(ReadChapter(c.mangaSlug, c.id))) }
+    }
+
+    private fun saveProgress() {
+        val c = chapter ?: return
+        val e = HistoryEntry(c.mangaSlug, c.mangaTitle, cover, c.id, c.name, position, c.pages.size, System.currentTimeMillis())
+        app.scope.launch { withContext(NonCancellable) { app.db.history().put(e) } }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        saveProgress()
+        app.scope.launch { store.trim() }
+    }
+
+    companion object {
+        private const val EXTRA_CHAPTER = "chapter"
+        private const val EXTRA_PAGE = "page"
+        private const val EXTRA_COVER = "cover"
+
+        fun intent(context: Context, chapterId: String, page: Int = 0, cover: String = ""): Intent =
+            Intent(context, ReaderActivity::class.java).putExtra(EXTRA_CHAPTER, chapterId).putExtra(EXTRA_PAGE, page).putExtra(EXTRA_COVER, cover)
+    }
+}
