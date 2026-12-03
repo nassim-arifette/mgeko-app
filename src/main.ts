@@ -1,7 +1,10 @@
 import './style.css';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
-import { native } from './http';
+import { initHttpCache, native } from './http';
+import { logError } from './log';
+import { initDownloads } from './downloads';
+import { hydrate } from './store';
 import { route, start, isRoot, navigate } from './router';
 import { refreshSession } from './account';
 import { initChapterNotifications } from './native';
@@ -30,8 +33,8 @@ route('/downloads', downloadsView, { tab: 'downloads' });
 route('/account', accountView);
 
 if (native) {
-  StatusBar.setStyle({ style: Style.Dark }).catch(() => undefined);
-  StatusBar.setBackgroundColor({ color: '#0d0e12' }).catch(() => undefined);
+  StatusBar.setStyle({ style: Style.Dark }).catch((e) => logError('statusBar', e));
+  StatusBar.setBackgroundColor({ color: '#0d0e12' }).catch((e) => logError('statusBar', e));
   App.addListener('backButton', () => {
     const sheet = document.querySelector('.sheet-backdrop');
     if (sheet) return (sheet as HTMLElement).click();
@@ -50,11 +53,22 @@ if (native) {
   void App.getLaunchUrl().then((r) => open(r?.url));
 }
 
-start();
+// Failures nobody handles end up in the error log instead of only in the console.
+window.addEventListener('error', (e) => logError('window.error', e.error ?? e.message));
+window.addEventListener('unhandledrejection', (e) => logError('unhandledrejection', e.reason));
+
 // Keep the account and the app in step: send offline changes, then follow the account bookmarks.
-const syncAccount = () => flushPending().then(syncBookmarks).catch(() => undefined);
-void refreshSession().then(syncAccount).catch(() => undefined);
-window.addEventListener('online', () => void syncAccount());
-document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void syncAccount());
-initChapterNotifications();
-window.setTimeout(() => void autoUpdate(), 2500);
+const syncAccount = () => flushPending().then(syncBookmarks).catch((e) => logError('sync.account', e));
+
+async function boot() {
+  // The store is synchronous for the views, so its data must be in memory before the first screen is drawn.
+  await Promise.all([hydrate(), initHttpCache()]);
+  initDownloads();
+  start();
+  void refreshSession().then(syncAccount).catch((e) => logError('account.refreshSession', e));
+  window.addEventListener('online', () => void syncAccount());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void syncAccount());
+  initChapterNotifications();
+  window.setTimeout(() => void autoUpdate().catch((e) => logError('update.auto', e)), 2500);
+}
+void boot();

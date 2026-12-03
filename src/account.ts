@@ -1,26 +1,13 @@
 import { session as fetchSession, type Session } from './api';
+import { saveSession, savedSession } from './store';
 
-const KEY = 'mg.session';
-let state: Session = (() => {
-  try {
-    return JSON.parse(localStorage.getItem(KEY) || '') as Session;
-  } catch {
-    return { loggedIn: false, user: null };
-  }
-})();
-const listeners = new Set<() => void>();
+let state: Session = savedSession();
 
 export const currentSession = () => state;
 
 export function setSession(s: Session) {
   state = s;
-  localStorage.setItem(KEY, JSON.stringify(s));
-  for (const fn of listeners) fn();
-}
-
-export function onSessionChange(fn: () => void) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
+  saveSession(s);
 }
 
 export async function refreshSession(): Promise<Session> {

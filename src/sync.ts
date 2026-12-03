@@ -1,26 +1,18 @@
 import { remoteBookmarks, toggleViewed, viewedState, type MangaDetail } from './api';
 import { currentSession } from './account';
-import { invalidate } from './http';
+import { invalidate, servedStale } from './http';
+import { logError } from './log';
 import * as store from './store';
 
 /** Above this many chapters, markers are sent in the background at a slower pace. */
 const BULK = 80;
-const PENDING = 'mg.pendingViewed';
 
-type Pending = Record<string, Record<string, boolean>>;
-const pending = (): Pending => {
-  try {
-    return JSON.parse(localStorage.getItem(PENDING) || '{}') as Pending;
-  } catch {
-    return {};
-  }
-};
-const savePending = (p: Pending) => localStorage.setItem(PENDING, JSON.stringify(p));
+/** Remembers a change that could not be sent, to send it later. */
 function queue(slug: string, ids: string[], read: boolean) {
-  const p = pending();
+  const p = { ...store.pendingViewed() };
   p[slug] = { ...(p[slug] ?? {}) };
   for (const id of ids) p[slug][id] = read;
-  savePending(p);
+  store.savePendingViewed(p);
 }
 
 /**
@@ -29,7 +21,9 @@ function queue(slug: string, ids: string[], read: boolean) {
  */
 export function pullViewed(d: MangaDetail) {
   if (!currentSession().loggedIn) return;
-  const wait = pending()[d.slug] ?? {};
+  // An expired copy shown because the site is unreachable says nothing about the account's current state.
+  if (servedStale(`/manga/${d.slug}/`)) return;
+  const wait = store.pendingViewed()[d.slug] ?? {};
   const local = store.readSet(d.slug);
   const known = d.chapters.filter((c) => c.viewed !== undefined && !(c.id in wait));
   const add = known.filter((c) => c.viewed && !local.has(c.id)).map((c) => c.id);
@@ -50,7 +44,8 @@ async function push(slug: string, ids: string[], read: boolean): Promise<number>
       const t = todo[i++];
       try {
         if ((await toggleViewed(t.num)) !== read) await toggleViewed(t.num);
-      } catch {
+      } catch (e) {
+        logError('sync.push', e);
         failed++;
       }
       if (slow) await new Promise((r) => setTimeout(r, 250));
@@ -65,7 +60,10 @@ async function push(slug: string, ids: string[], read: boolean): Promise<number>
 /** Sets the account marker without touching local state (e.g. undo the "viewed" a download causes). */
 export async function setRemoteViewed(slug: string, ids: string[], read: boolean) {
   if (!currentSession().loggedIn || !ids.length) return;
-  await push(slug, ids, read).catch(() => queue(slug, ids, read));
+  await push(slug, ids, read).catch((e) => {
+    logError('sync.setRemoteViewed', e);
+    queue(slug, ids, read);
+  });
 }
 
 /**
@@ -87,7 +85,8 @@ export async function markRead(slug: string, ids: string[], read: boolean): Prom
   try {
     const failed = await push(slug, ids, read);
     return failed ? `${failed} chapter${failed > 1 ? 's' : ''} could not be synced to your account.` : null;
-  } catch {
+  } catch (e) {
+    logError('sync.markRead', e);
     queue(slug, ids, read);
     return 'Saved on this device; it will sync to your account later.';
   }
@@ -99,17 +98,21 @@ export async function flushPending() {
   if (flushing || !currentSession().loggedIn || !navigator.onLine) return;
   flushing = true;
   try {
-    for (const [slug, ids] of Object.entries(pending())) {
+    for (const [slug, ids] of Object.entries(store.pendingViewed())) {
       for (const read of [true, false]) {
         const list = Object.keys(ids).filter((id) => ids[id] === read);
         if (!list.length) continue;
         try {
           if (await push(slug, list, read)) return;
-          const p = pending();
-          for (const id of list) if (p[slug]?.[id] === read) delete p[slug][id];
-          if (p[slug] && !Object.keys(p[slug]).length) delete p[slug];
-          savePending(p);
-        } catch {
+          const p = { ...store.pendingViewed() };
+          if (p[slug]) {
+            p[slug] = { ...p[slug] };
+            for (const id of list) if (p[slug][id] === read) delete p[slug][id];
+            if (!Object.keys(p[slug]).length) delete p[slug];
+          }
+          store.savePendingViewed(p);
+        } catch (e) {
+          logError('sync.flushPending', e);
           return;
         }
       }
