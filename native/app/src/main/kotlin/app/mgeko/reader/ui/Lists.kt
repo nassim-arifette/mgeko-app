@@ -51,6 +51,8 @@ import app.mgeko.reader.data.Download
 import app.mgeko.reader.site.BrowseFilters
 import app.mgeko.reader.site.Catalogue
 import app.mgeko.reader.site.MangaCard
+import app.mgeko.reader.site.SiteJson
+import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -66,25 +68,40 @@ fun HomeScreen(
     app: App, onManga: (String) -> Unit, onRead: (String, Int, String) -> Unit = { _, _, _ -> }, onSearch: () -> Unit = {},
     onHistory: () -> Unit = {}, onSettings: () -> Unit = {}, onNotifications: () -> Unit = {},
 ) {
-    data class Home(val popular: List<MangaCard>, val fresh: List<MangaCard>, val top: List<MangaCard>, val latest: List<MangaCard>)
-    var state by remember { mutableStateOf<Load<Home>>(Load.Busy) }
+    // The lists of the last visit show at once; each section is then replaced as its own request comes back.
+    val snapshot = remember { java.io.File(app.filesDir, "home.json") }
+    val cards = remember { kotlinx.serialization.builtins.MapSerializer(String.serializer(), kotlinx.serialization.builtins.ListSerializer(MangaCard.serializer())) }
+    var sections by remember {
+        mutableStateOf(runCatching { SiteJson.decodeFromString(cards, snapshot.readText()) }.getOrDefault(emptyMap()))
+    }
+    var failed by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     var period by rememberSaveable { mutableStateOf("1d") }
     LaunchedEffect(attempt, period) {
-        state = try {
-            coroutineScope {
-                val safe = app.prefs.settings.value.safeMode
-                val popular = async { app.site.mostViewed(period).take(15) }
-                val fresh = async { runCatching { app.site.browse(BrowseFilters(sort = "recently_added", safeMode = safe)).items.take(15) }.getOrDefault(emptyList()) }
-                val top = async { runCatching { app.site.browse(BrowseFilters(sort = "rating", safeMode = safe)).items.take(15) }.getOrDefault(emptyList()) }
-                val latest = async { app.site.browse(BrowseFilters(safeMode = safe)).items.take(18) }
-                Load.Ok(Home(popular.await(), fresh.await(), top.await(), latest.await()))
+        failed = null
+        val safe = app.prefs.settings.value.safeMode
+        coroutineScope {
+            fun section(id: String, load: suspend () -> List<MangaCard>) = launch {
+                try {
+                    val list = load()
+                    sections = sections + (id to list)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (sections[id] == null) sections = sections + (id to emptyList())
+                    if (id == "latest") failed = message(e)
+                }
             }
-        } catch (e: Exception) {
-            if (state is Load.Ok) state else Load.Failed(message(e))
+            section("popular") { app.site.mostViewed(period).take(15) }
+            section("fresh") { app.site.browse(BrowseFilters(sort = "recently_added", safeMode = safe)).items.take(15) }
+            section("top") { app.site.browse(BrowseFilters(sort = "rating", safeMode = safe)).items.take(15) }
+            section("latest") { app.site.browse(BrowseFilters(safeMode = safe)).items.take(18) }
         }
         refreshing = false
+        if (period == "1d") kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { snapshot.writeText(SiteJson.encodeToString(cards, sections)) }
+        }
     }
     val user by app.prefs.user.collectAsState()
     val history by app.db.history().watch().collectAsState(emptyList())
@@ -102,7 +119,7 @@ fun HomeScreen(
             }
         }
     }
-    LoadBox(state, { state = Load.Busy; attempt++ }) { home ->
+    run {
         PullToRefreshBox(refreshing, { refreshing = true; app.http.expire(); attempt++ }) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
@@ -143,17 +160,26 @@ fun HomeScreen(
                         }
                     }
                 }
-                item { strip(home.popular, true) }
-                if (home.fresh.isNotEmpty()) {
+                item { sections["popular"]?.let { strip(it, true) } ?: Waiting() }
+                if (sections["fresh"]?.isEmpty() != true) {
                     item { SectionHead("New releases", onSearch) }
-                    item { strip(home.fresh, false) }
+                    item { sections["fresh"]?.let { strip(it, false) } ?: Waiting() }
                 }
-                if (home.top.isNotEmpty()) {
+                if (sections["top"]?.isEmpty() != true) {
                     item { SectionHead("Top rated", onSearch) }
-                    item { strip(home.top, false) }
+                    item { sections["top"]?.let { strip(it, false) } ?: Waiting() }
                 }
                 item { SectionHead("Latest updates", onSearch) }
-                items(home.latest.chunked(3)) { row ->
+                if (sections["latest"] == null) item { Waiting() }
+                failed?.let { m ->
+                    item {
+                        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(m, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            TextButton({ attempt++ }) { Text("Retry") }
+                        }
+                    }
+                }
+                items(sections["latest"].orEmpty().chunked(3)) { row ->
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (m in row) Box(Modifier.weight(1f)) { MangaTile(m.title, m.cover, m.latest ?: stars(m.rating)) { onManga(m.slug) } }
                         repeat(3 - row.size) { Box(Modifier.weight(1f)) }
@@ -163,6 +189,9 @@ fun HomeScreen(
         }
     }
 }
+
+@Composable
+private fun Waiting() = Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
 
 private fun stars(rating: Double?) = rating?.takeIf { it > 0 }?.let { "★ %.1f".format(java.util.Locale.US, it) }
 

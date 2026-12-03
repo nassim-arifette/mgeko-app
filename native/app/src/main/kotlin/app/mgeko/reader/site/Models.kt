@@ -1,5 +1,6 @@
 package app.mgeko.reader.site
 
+@kotlinx.serialization.Serializable
 data class MangaCard(
     val slug: String,
     val title: String,
