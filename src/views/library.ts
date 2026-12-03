@@ -17,7 +17,7 @@ let refreshing = false;
 let query = '';
 
 /** Lower case, without accents or punctuation, so "shepherds" finds "The Shepherd's…". */
-const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 export function libraryView({ el }: Ctx) {
   el.innerHTML = `
