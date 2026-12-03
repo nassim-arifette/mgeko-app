@@ -117,9 +117,7 @@ export async function browseView({ el, query }: Ctx) {
     const items = pages.flatMap((p) => p.items);
     const last = pages[pages.length - 1];
     el.querySelector('#count')!.textContent = last ? `${last.total.toLocaleString('en-US')} result${last.total !== 1 ? 's' : ''}` : '';
-    results.innerHTML = items.length
-      ? items.map((m) => card(m, { badge: m.badge === 'Trending' ? 'Tendance' : m.badge === 'New' ? 'Nouveau' : m.badge })).join('')
-      : emptyBox('search', 'No results', 'Try other words or remove some filters.');
+    results.innerHTML = items.length ? items.map((m) => card(m, { badge: m.badge })).join('') : emptyBox('search', 'No results', 'Try other words or remove some filters.');
     more.innerHTML = last && last.page < last.numPages ? `<div class="spinner"></div>` : '';
     memo = { key, pages };
   };
