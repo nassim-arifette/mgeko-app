@@ -129,6 +129,7 @@ export function parseBrowseCards(html: string): MangaCard[] {
     const slug = mangaSlugFromHref(a?.getAttribute('href') ?? null);
     if (!slug) continue;
     const rating = parseFloat(txt(card.querySelector('.comic-card__stat--rating')).replace(/[^\d.]/g, ''));
+    const allTime = parseInt(txt(card.querySelector('.stat-alltime')).replace(/\D/g, ''), 10);
     items.push({
       slug,
       title: txt(a),
@@ -137,6 +138,7 @@ export function parseBrowseCards(html: string): MangaCard[] {
       badge: txt(card.querySelector('.comic-card__badge')) || undefined,
       rating: Number.isFinite(rating) ? rating : undefined,
       views: txt(card.querySelector('.stat-weekly')) || undefined,
+      popularity: Number.isFinite(allTime) ? allTime : undefined,
       latest: txt(card.querySelector('.comic-card__meta')) || undefined,
     });
   }

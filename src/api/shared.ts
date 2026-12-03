@@ -9,6 +9,10 @@ export interface MangaCard {
   description?: string;
   badge?: string;
   views?: string;
+  /** All-time views. */
+  popularity?: number;
+  /** Times readers recommended it for another series (site recommendations). */
+  recommended?: number;
   updated?: string;
 }
 
