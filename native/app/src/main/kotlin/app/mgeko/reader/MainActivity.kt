@@ -1,7 +1,16 @@
 package app.mgeko.reader
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +40,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.mgeko.reader.reader.ReaderActivity
 import app.mgeko.reader.ui.BrowseScreen
+import app.mgeko.reader.ui.CommentsScreen
+import app.mgeko.reader.ui.NotificationsScreen
 import app.mgeko.reader.ui.DownloadsScreen
 import app.mgeko.reader.ui.HistoryScreen
 import app.mgeko.reader.ui.HomeScreen
@@ -40,12 +51,13 @@ import app.mgeko.reader.ui.MgekoTheme
 import app.mgeko.reader.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
-    /** Slug of a series opened from a `mgeko://manga/{slug}` link or a notification. */
+    /** Route opened from a `mgeko://manga/{slug}` or `mgeko://comments/{location}` link. */
     private val deepLink = MutableStateFlow<String?>(null)
 
     private fun handle(intent: Intent?) {
         val u = intent?.data ?: return
-        if (u.scheme == "mgeko" && u.host == "manga") u.pathSegments.firstOrNull()?.let { deepLink.value = it }
+        val id = u.pathSegments.firstOrNull() ?: return
+        if (u.scheme == "mgeko" && (u.host == "manga" || u.host == "comments")) deepLink.value = "${u.host}/${Uri.encode(id)}"
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -64,7 +76,7 @@ class MainActivity : ComponentActivity() {
             MgekoTheme(settings.theme) {
                 val nav = rememberNavController()
                 val link by deepLink.collectAsState()
-                LaunchedEffect(link) { link?.let { nav.navigate("manga/$it"); deepLink.value = null } }
+                LaunchedEffect(link) { link?.let { nav.navigate(it); deepLink.value = null } }
                 var update by remember { mutableStateOf<Release?>(null) }
                 LaunchedEffect(Unit) { if (settings.autoUpdate) update = runCatching { app.updater.check() }.getOrNull() }
                 update?.let { r ->
@@ -78,13 +90,26 @@ class MainActivity : ComponentActivity() {
                 }
                 val route = nav.currentBackStackEntryAsState().value?.destination?.route
                 val openManga = { slug: String -> nav.navigate("manga/$slug") }
+                val openComments = { location: String -> nav.navigate("comments/" + Uri.encode(location)) }
                 val read = { chapter: String, page: Int, cover: String -> startActivity(ReaderActivity.intent(this, chapter, page, cover)) }
                 Scaffold(bottomBar = {
                     NavigationBar {
                         for ((id, label) in tabs) NavigationBarItem(
                             selected = route == id,
                             onClick = { nav.navigate(id) { popUpTo("home") { saveState = true }; launchSingleTop = true; restoreState = true } },
-                            icon = { Text(label.take(1), fontSize = 18.sp) },
+                            icon = {
+                                Icon(
+                                    when (id) {
+                                        "home" -> Icons.Outlined.Home
+                                        "browse" -> Icons.Outlined.Search
+                                        "library" -> Icons.Outlined.BookmarkBorder
+                                        "history" -> Icons.Outlined.History
+                                        "downloads" -> Icons.Outlined.DownloadDone
+                                        else -> Icons.Outlined.Settings
+                                    },
+                                    contentDescription = null,
+                                )
+                            },
                             label = { Text(label) },
                         )
                     }
@@ -96,8 +121,10 @@ class MainActivity : ComponentActivity() {
                             composable("library") { LibraryScreen(app, openManga) }
                             composable("history") { HistoryScreen(app, openManga, read) }
                             composable("downloads") { DownloadsScreen(app, read) }
-                            composable("settings") { SettingsScreen(app) }
-                            composable("manga/{slug}") { MangaScreen(app, it.arguments?.getString("slug").orEmpty(), read) }
+                            composable("settings") { SettingsScreen(app) { nav.navigate("notifications") } }
+                            composable("manga/{slug}") { MangaScreen(app, it.arguments?.getString("slug").orEmpty(), read, openComments, openManga) }
+                            composable("comments/{location}") { CommentsScreen(app, it.arguments?.getString("location").orEmpty()) }
+                            composable("notifications") { NotificationsScreen(app, openComments) }
                         }
                     }
                 }

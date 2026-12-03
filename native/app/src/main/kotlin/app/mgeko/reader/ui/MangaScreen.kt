@@ -1,6 +1,12 @@
 package app.mgeko.reader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import app.mgeko.reader.site.MangaCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +41,7 @@ import app.mgeko.reader.site.MangaDetail
 import kotlinx.coroutines.launch
 
 @Composable
-fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit) {
+fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, onComments: (String) -> Unit = {}, onManga: (String) -> Unit = {}) {
     var state by remember(slug) { mutableStateOf<Load<MangaDetail>>(Load.Busy) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
@@ -54,6 +60,27 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit) {
         }
         refreshing = false
     }
+    var note by remember { mutableStateOf<String?>(null) }
+    var rating by remember { mutableStateOf(false) }
+    var similar by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
+    val detail = (state as? Load.Ok)?.value
+    LaunchedEffect(detail?.id) {
+        val id = detail?.id ?: return@LaunchedEffect
+        similar = runCatching { app.site.siteRecommendations(id) }.getOrDefault(emptyList()).filter { it.slug != slug }
+    }
+    if (rating && detail?.id != null) AlertDialog(
+        onDismissRequest = { rating = false },
+        title = { Text("Rate ${detail.title}") },
+        text = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (n in 1..5) OutlinedButton({
+                    rating = false
+                    scope.launch { note = runCatching { app.site.rateManga(detail.id, n); "Rated $n/5." }.getOrElse { it.message } }
+                }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(44.dp)) { Text("$n") }
+            }
+        },
+        confirmButton = { TextButton({ rating = false }) { Text("Cancel") } },
+    )
     LoadBox(state, { state = Load.Busy; attempt++ }) { d ->
         val readIds = remember(read) { read.toHashSet() }
         val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
@@ -86,11 +113,25 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit) {
                 if (d.summary.isNotEmpty()) item {
                     Text(d.summary, maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, modifier = Modifier.clickable { expanded = !expanded }.padding(12.dp))
                 }
+                item {
+                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ onComments(d.commentSlug ?: d.slug) }) { Text("Comments") }
+                        if (d.id != null) OutlinedButton({ if (app.prefs.user.value == null) note = "Sign in from Settings to rate." else rating = true }) { Text("Rate") }
+                        OutlinedButton({ scope.launch { app.repo.setRead(d, d.chapters.map { it.id }, readIds.size < d.chapters.size) } }) { Text(if (readIds.size < d.chapters.size) "Mark all read" else "Mark all unread") }
+                    }
+                    note?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+                }
+                if (similar.isNotEmpty()) item {
+                    Text("Similar series", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(similar, key = { it.slug }) { m -> Column(Modifier.width(104.dp)) { MangaTile(m.title, m.cover, m.rating?.let { "★ $it" }) { onManga(m.slug) } } }
+                    }
+                }
                 item { Text("${d.chapters.size} chapters", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp)) }
                 // Lazy: only the visible rows of a 900-chapter series are composed.
                 items(d.chapters, key = { it.id }) { c ->
                     val seen = c.id in readIds
-                    Row(Modifier.fillMaxWidth().clickable { onRead(c.id, 0, d.cover) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
+                    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { scope.launch { app.repo.setRead(d, listOf(c.id), !seen) } }) { onRead(c.id, 0, d.cover) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
                         Text(c.name, Modifier.weight(1f), color = if (seen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(c.ago.ifEmpty { c.date }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         val dl = saved[c.id]

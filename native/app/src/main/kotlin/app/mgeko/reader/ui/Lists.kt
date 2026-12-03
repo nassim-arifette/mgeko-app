@@ -105,9 +105,13 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     var more by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
-    fun filters() = BrowseFilters(q = query.trim(), sort = sort, safeMode = app.prefs.settings.value.safeMode)
+    var type by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf("") }
+    var genres by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, safeMode = app.prefs.settings.value.safeMode)
 
-    LaunchedEffect(query, sort) {
+    LaunchedEffect(query, sort, type, status, genres) {
         if (query.isNotEmpty()) delay(350)
         state = Load.Busy
         state = try {
@@ -134,7 +138,22 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     Column {
         OutlinedTextField(query, { query = it }, placeholder = { Text("Search series") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                val n = genres.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1)
+                FilterChip(showFilters || n > 0, { showFilters = !showFilters }, { Text(if (n > 0) "Filters · $n" else "Filters") })
+            }
             items(Catalogue.SORTS) { (id, label) -> FilterChip(sort == id, { sort = id; scope.launch { grid.scrollToItem(0) } }, { Text(label) }) }
+        }
+        if (showFilters) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(Catalogue.TYPES) { (id, label) -> FilterChip(type == id, { type = id }, { Text(label) }) }
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(Catalogue.STATUSES) { (id, label) -> FilterChip(status == id, { status = id }, { Text(label) }) }
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(Catalogue.GENRES) { g -> FilterChip(g in genres, { genres = if (g in genres) genres - g else genres + g }, { Text(g) }) }
+            }
         }
         LoadBox(state, { query = query.trim() + " " }) {
             MangaGrid(state = grid) {

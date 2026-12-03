@@ -68,7 +68,7 @@ private fun Choice(label: String, options: List<Pair<String, String>>, value: St
 }
 
 @Composable
-fun SettingsScreen(app: App) {
+fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
     val s by app.prefs.settings.collectAsState()
     val user by app.prefs.user.collectAsState()
     val scope = rememberCoroutineScope()
@@ -105,6 +105,7 @@ fun SettingsScreen(app: App) {
                 Text(user!!, Modifier.weight(1f), fontWeight = FontWeight.Medium)
                 OutlinedButton(enabled = !busy, onClick = { run { "${app.repo.importBookmarks()} new series added from your bookmarks." } }) { Text("Import bookmarks") }
                 OutlinedButton(enabled = !busy, onClick = { run { app.site.logout(); app.prefs.setUser(null); "Signed out." } }) { Text("Sign out") }
+                OutlinedButton(onClick = onNotifications) { Text("Notifications") }
             }
         } else {
             var name by rememberSaveable { mutableStateOf("") }

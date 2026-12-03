@@ -12,6 +12,12 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
+import android.net.Uri
+import app.mgeko.reader.MainActivity
+import app.mgeko.reader.site.REACTIONS
+import app.mgeko.reader.site.Reactions
+import app.mgeko.reader.site.after
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -49,6 +55,8 @@ class ReaderActivity : ComponentActivity() {
     private var loading: Job? = null
     private var cover = ""
     private var finished: String? = null
+    private var reactions = Reactions()
+    private val reactionLabels = HashMap<String, TextView>()
 
     private val store by lazy { PageStore(app.client, File(cacheDir, "pages"), app.downloads.dir) }
 
@@ -90,12 +98,24 @@ class ReaderActivity : ComponentActivity() {
             addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(mode)
         }
-        val bottom = LinearLayout(this).apply {
-            setBackgroundColor(0xCC000000.toInt())
+        val nav = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(prev)
             addView(counter.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(next)
+        }
+        val social = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            for ((kind, emoji) in REACTIONS) addView(label(emoji) { react(kind) }.also { reactionLabels[kind] = it })
+            addView(label("Comments") {
+                chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://comments/" + Uri.encode(it.id)), this@ReaderActivity, MainActivity::class.java)) }
+            })
+        }
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xCC000000.toInt())
+            addView(social)
+            addView(nav)
         }
         bars = FrameLayout(this).apply {
             addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
@@ -109,6 +129,40 @@ class ReaderActivity : ComponentActivity() {
         }
         root.addView(bars)
         showBars(false)
+    }
+
+    private fun renderReactions() {
+        for ((kind, emoji) in REACTIONS) reactionLabels[kind]?.apply {
+            text = "$emoji ${reactions.counts[kind] ?: 0}"
+            alpha = if (reactions.selected == null || reactions.selected == kind) 1f else 0.5f
+        }
+    }
+
+    private fun loadReactions(c: ChapterData) {
+        reactions = Reactions()
+        renderReactions()
+        val num = c.numericId ?: return
+        lifecycleScope.launch {
+            val r = runCatching { app.comments.reactions(num) }.getOrNull() ?: return@launch
+            if (chapter?.id == c.id) { reactions = r; renderReactions() }
+        }
+    }
+
+    private fun react(kind: String) {
+        val c = chapter ?: return
+        val num = c.numericId ?: return
+        val before = reactions
+        val wanted = if (before.selected == kind) null else kind
+        reactions = before.after(wanted)
+        renderReactions()
+        lifecycleScope.launch {
+            try {
+                app.comments.react(num, wanted)
+            } catch (e: Exception) {
+                if (chapter?.id == c.id) { reactions = before; renderReactions() }
+                Toast.makeText(this@ReaderActivity, e.message ?: "Could not react.", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun showBars(show: Boolean) {
@@ -156,6 +210,7 @@ class ReaderActivity : ComponentActivity() {
     }
 
     private fun show(c: ChapterData) {
+        loadReactions(c)
         content?.let(root::removeView)
         val s = app.prefs.settings.value
         val paged = s.readerMode != "vertical"
