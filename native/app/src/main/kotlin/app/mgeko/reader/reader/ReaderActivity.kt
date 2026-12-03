@@ -224,7 +224,10 @@ class ReaderActivity : ComponentActivity() {
             offscreenPageLimit = 1
             setCurrentItem(position, false)
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-                override fun onPageSelected(p: Int) = moved(p, adapter)
+                override fun onPageSelected(p: Int) {
+                    moved(p, adapter)
+                    if (p == c.pages.size - 1) showBars(true)
+                }
             })
         } else RecyclerView(this).apply {
             val lm = LinearLayoutManager(context)
@@ -241,6 +244,8 @@ class ReaderActivity : ComponentActivity() {
                     val child = rv.findChildViewUnder(rv.width / 2f, rv.height / 2f) ?: return
                     val p = rv.getChildAdapterPosition(child)
                     if (p != RecyclerView.NO_POSITION && p != position) moved(p, adapter)
+                    // The end of the chapter brings up the bar with "Next".
+                    if (dy > 0 && !rv.canScrollVertically(1)) showBars(true)
                 }
             })
         }
@@ -259,6 +264,8 @@ class ReaderActivity : ComponentActivity() {
         if (p >= c.pages.size - 2 && finished != c.id) {
             finished = c.id
             app.scope.launch { app.repo.finished(c.mangaSlug, c.id) }
+            // The next chapter's page list is fetched ahead so "Next" opens without a wait.
+            c.next?.let { id -> lifecycleScope.launch { runCatching { app.downloads.saved(id) ?: app.site.chapter(id) } } }
         }
         // Keeps "Continue" current even if the app is killed without onStop.
         if (p % 5 == 0) saveProgress()

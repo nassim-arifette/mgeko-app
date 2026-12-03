@@ -282,3 +282,15 @@ fun parseChapter(id: String, html: String): ChapterData {
         next = chapterIdFromHref(doc.selectFirst("a.chnav.next")?.attr("href")),
     )
 }
+
+data class Profile(val email: String, val commentName: String?)
+
+/** Parses `/portal/settings/`. */
+fun parseProfile(html: String): Profile {
+    val doc = Jsoup.parse(html)
+    if (doc.selectFirst("input[name=pass]") != null) throw IllegalStateException("Not signed in")
+    return Profile(
+        Regex("email:\\s*'([^']*)'").find(html)?.groupValues?.get(1) ?: "",
+        doc.selectFirst("#commentorNameInput")?.attr("value"),
+    )
+}

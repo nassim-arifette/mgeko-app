@@ -106,6 +106,23 @@ class SiteApi(private val http: Http) {
         return session() to txt(Jsoup.parse(text).selectFirst(".an-error, .error, .errorlist, .alert, .messages"))
     }
 
+    /** Email and comment display name from `/portal/settings/`; the name is null when the account has never commented. */
+    suspend fun profile(): Profile = parseProfile(http.getText("/portal/settings/", fresh = true))
+
+    /** Changes the account email and/or password (empty password = unchanged). Returns the saved email. */
+    suspend fun updateAccount(email: String, password: String): String {
+        val (status, text) = http.postJson("/portal/api/update/user_info/", buildJsonObject { put("email", email); put("password", password) }.toString())
+        val d = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(text) as JsonObject }.getOrNull() ?: throw java.io.IOException("Server error ($status)")
+        if (d["status"]?.jsonPrimitive?.content != "success") throw java.io.IOException(d["message"]?.jsonPrimitive?.content ?: "Update refused by mgeko.")
+        return d["email"]?.jsonPrimitive?.content ?: email
+    }
+
+    suspend fun changeCommentName(name: String) {
+        val (status, text) = http.postForm("/cmt/change/commentor/name/", mapOf("commentor_name" to name))
+        val d = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(text) as JsonObject }.getOrNull() ?: throw java.io.IOException("Server error ($status)")
+        d["error"]?.jsonPrimitive?.content?.let { throw java.io.IOException(it) }
+    }
+
     suspend fun logout() {
         val token = runCatching { formToken("/jumbo/manga/") }.getOrDefault("")
         runCatching { http.postForm("/portal/api/logout/", mapOf("csrfmiddlewaretoken" to token)) }

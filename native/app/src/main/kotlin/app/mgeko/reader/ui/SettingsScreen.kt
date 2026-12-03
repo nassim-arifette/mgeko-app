@@ -38,6 +38,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.Manifest
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.FlowRow
 import android.app.Activity
 import android.content.Intent
@@ -94,6 +96,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             "List file saved."
         }
     }
+    var profile by remember { mutableStateOf<app.mgeko.reader.site.Profile?>(null) }
     var trackNote by rememberSaveable { mutableStateOf("") }
     var unmatched by rememberSaveable { mutableStateOf("") }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -117,22 +120,34 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = { run { "${app.repo.importBookmarks()} new series added from your bookmarks." } }) { Text("Import bookmarks") }
                 OutlinedButton(onClick = onNotifications) { Text("Notifications") }
+                OutlinedButton(enabled = !busy, onClick = { run { profile = app.site.profile(); "" } }) { Text("Profile") }
                 OutlinedButton(enabled = !busy, onClick = { run { app.site.logout(); app.prefs.setUser(null); "Signed out." } }) { Text("Sign out") }
             }
         } else {
             var name by rememberSaveable { mutableStateOf("") }
             var pass by rememberSaveable { mutableStateOf("") }
+            var email by rememberSaveable { mutableStateOf("") }
+            var creating by rememberSaveable { mutableStateOf(false) }
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username })
                 OutlinedTextField(
                     pass, { pass = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
                 )
+                if (creating) OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
                 val siteLogin = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
                     if (r.resultCode == Activity.RESULT_OK) run { "Signed in. ${app.repo.importBookmarks()} series added from your bookmarks." }
                 }
-                OutlinedButton(enabled = !busy, onClick = { siteLogin.launch(Intent(app, SiteLoginActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("Use a saved password") }
-                Button(enabled = !busy && name.isNotBlank() && pass.isNotEmpty(), onClick = {
+                if (creating) Button(enabled = !busy && name.isNotBlank() && email.isNotBlank() && pass.isNotEmpty(), onClick = {
+                    run {
+                        val (session, message) = app.site.signup(name.trim(), email.trim(), pass)
+                        if (!session.loggedIn) throw IllegalStateException(message.ifEmpty { "The account could not be created." })
+                        app.prefs.setUser(session.user ?: name.trim())
+                        pass = ""
+                        "Account created."
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Create account") }
+                else Button(enabled = !busy && name.isNotBlank() && pass.isNotEmpty(), onClick = {
                     run {
                         val session = app.site.login(name.trim(), pass)
                         if (!session.loggedIn) throw IllegalStateException("Wrong username or password.")
@@ -140,8 +155,37 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                         pass = ""
                         "Signed in. ${app.repo.importBookmarks()} series added from your bookmarks."
                     }
-                }) { Text("Sign in") }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Sign in") }
+                if (!creating) OutlinedButton(enabled = !busy, onClick = { siteLogin.launch(Intent(app, SiteLoginActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("Use a saved password") }
+                TextButton(onClick = { creating = !creating }) { Text(if (creating) "I have an account" else "Create an account") }
             }
+        }
+        profile?.let { p ->
+            var mail by remember(p) { mutableStateOf(p.email) }
+            var display by remember(p) { mutableStateOf(p.commentName ?: "") }
+            var newPass by remember(p) { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { profile = null },
+                title = { Text("Profile") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (p.commentName != null) OutlinedTextField(display, { display = it }, label = { Text("Name shown on comments") }, singleLine = true)
+                        OutlinedTextField(mail, { mail = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                        OutlinedTextField(newPass, { newPass = it }, label = { Text("New password (optional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        run {
+                            if (p.commentName != null && display.trim() != p.commentName && display.isNotBlank()) app.site.changeCommentName(display.trim())
+                            if (mail.trim() != p.email || newPass.isNotEmpty()) app.site.updateAccount(mail.trim(), newPass)
+                            profile = null
+                            "Profile saved."
+                        }
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { profile = null }) { Text("Cancel") } },
+            )
         }
         if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
