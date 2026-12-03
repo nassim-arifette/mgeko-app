@@ -57,6 +57,7 @@ class ChapterCheckWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             Result.success()
         } catch (e: Exception) {
+            app.log.add("chapters.check", e)
             Result.retry()
         }
     }

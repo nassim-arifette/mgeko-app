@@ -24,11 +24,11 @@ class PageFile(val file: File, val width: Int, val height: Int)
  * Reader images as files: a page is streamed from the network straight to disk (never held whole in memory) and decoded from
  * there by region. Downloaded chapters are served from their own folder; everything else lives in a size-bounded cache.
  */
-class PageStore(private val client: OkHttpClient, private val cacheDir: File, private val downloadsDir: File) {
+class PageStore(private val client: OkHttpClient, private val cacheDir: File, private val folder: (String) -> File) {
     private val network = Semaphore(4)
     private val flying = ConcurrentHashMap<String, CompletableDeferred<PageFile>>()
 
-    fun downloadedFile(chapterId: String, index: Int): File = File(File(downloadsDir, chapterId), "$index.img")
+    fun downloadedFile(chapterId: String, index: Int): File = File(folder(chapterId), "$index.img")
 
     private fun cacheFile(url: String): File {
         val h = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }

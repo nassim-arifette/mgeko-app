@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import app.mgeko.reader.data.Downloads
 import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
 import androidx.compose.ui.draw.clip
@@ -233,9 +234,14 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                 }
             }) { Text("Update") }
         }
+        val logged by app.log.entries.collectAsState()
+        var showLog by remember { mutableStateOf(false) }
+        TextButton({ showLog = true }, Modifier.padding(horizontal = 4.dp)) { Text("Error log" + if (logged.isEmpty()) "" else " (${logged.size})") }
+        if (showLog) ErrorLogDialog(app) { showLog = false }
 
         Group("Downloads")
         Toggle("Wi-Fi only", s.wifiOnlyDownloads) { v -> set { it.copy(wifiOnlyDownloads = v) } }
+        if (Downloads.DOCUMENTS_OK) Choice("Save to", listOf("app" to "App storage", "documents" to "Documents/Mgeko"), s.downloadDir) { v -> set { it.copy(downloadDir = v) } }
 
         Group("Reader")
         Choice("Mode", listOf("vertical" to "Vertical", "paged-ltr" to "Pages →", "paged-rtl" to "Pages ←"), s.readerMode) { v -> set { it.copy(readerMode = v) } }
@@ -321,44 +327,7 @@ private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String)
         }
     }
     linking?.let { (slug, title, service) ->
-        var query by remember(slug, service) { mutableStateOf(title) }
-        var results by remember(slug, service) { mutableStateOf<List<app.mgeko.reader.data.TrackerMatch>?>(null) }
-        var error by remember(slug, service) { mutableStateOf("") }
-        LaunchedEffect(query) {
-            kotlinx.coroutines.delay(600)
-            if (query.isBlank()) return@LaunchedEffect
-            error = ""
-            // The list file needs MyAnimeList ids, which AniList's public search gives.
-            results = try { sync.search(if (service == FILE) TrackerSync.ANILIST else service, query.trim()) } catch (e: java.io.IOException) { error = errorText(e); emptyList() }
-        }
-        AlertDialog(
-            onDismissRequest = { linking = null },
-            title = { Text(title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true)
-                    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    if (results?.isEmpty() == true && error.isEmpty()) Text("Nothing found.", style = MaterialTheme.typography.bodySmall)
-                    for (m in results.orEmpty().take(6)) {
-                        val usable = service != FILE || m.malId != null
-                        TextButton(enabled = usable, onClick = {
-                            run {
-                                if (service == FILE) { app.trackers.setLink(slug, m); onFileLinked(slug) } else sync.setLink(slug, service, m.id.toString())
-                                linking = null
-                                ""
-                            }
-                        }) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(m.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                (if (usable) m.alt.firstOrNull() else "No MyAnimeList page")?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { linking = null }) { Text("Close") } },
-        )
+        TrackerLinkDialog(app, slug, title, service, onLinked = { if (service == FILE) onFileLinked(slug) }) { linking = null }
     }
     dialog?.let { id ->
         val name = TrackerSync.NAMES.getValue(id)
@@ -408,3 +377,95 @@ private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String)
 }
 
 private const val FILE = "file"
+
+/** Picks by hand the entry of a series on a service, or in the list file when `service` is [FILE]. */
+@Composable
+fun TrackerLinkDialog(app: App, slug: String, title: String, service: String, onLinked: () -> Unit = {}, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var query by remember(slug, service) { mutableStateOf(title) }
+    var results by remember(slug, service) { mutableStateOf<List<app.mgeko.reader.data.TrackerMatch>?>(null) }
+    var error by remember(slug, service) { mutableStateOf("") }
+    LaunchedEffect(query) {
+        kotlinx.coroutines.delay(600)
+        if (query.isBlank()) return@LaunchedEffect
+        error = ""
+        // The list file needs MyAnimeList ids, which AniList's public search gives.
+        results = try { app.trackerSync.search(if (service == FILE) TrackerSync.ANILIST else service, query.trim()) } catch (e: java.io.IOException) { error = errorText(e); emptyList() }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true)
+                if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                if (results?.isEmpty() == true && error.isEmpty()) Text("Nothing found.", style = MaterialTheme.typography.bodySmall)
+                for (m in results.orEmpty().take(6)) {
+                    val usable = service != FILE || m.malId != null
+                    TextButton(enabled = usable, onClick = {
+                        scope.launch {
+                            if (service == FILE) app.trackers.setLink(slug, m) else app.trackerSync.setLink(slug, service, m.id.toString())
+                            onLinked()
+                            onClose()
+                        }
+                    }) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(m.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            (if (usable) m.alt.firstOrNull() else "No MyAnimeList page")?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+}
+
+/** The trackers a series can be linked on: the list file and every connected account. */
+@Composable
+fun TrackingDialog(app: App, slug: String, title: String, onClose: () -> Unit) {
+    val state by app.trackerSync.state.collectAsState()
+    var service by remember { mutableStateOf<String?>(null) }
+    service?.let { return TrackerLinkDialog(app, slug, title, it, onClose = onClose) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Tracking") },
+        text = {
+            Column {
+                for (id in listOf(FILE) + TrackerSync.ORDER.filter { it in state.accounts }) {
+                    val linked = if (id == FILE) null else state.links[slug]?.get(id)
+                    TextButton({ service = id }) {
+                        Text((if (id == FILE) "List file" else TrackerSync.NAMES.getValue(id)) + if (linked.isNullOrEmpty()) "" else " · linked")
+                    }
+                }
+                if (state.accounts.isEmpty()) Text("Connect AniList, MyAnimeList or Kitsu in Settings to link this series on an account.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun ErrorLogDialog(app: App, onClose: () -> Unit) {
+    val entries by app.log.entries.collectAsState()
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Error log") },
+        text = {
+            androidx.compose.foundation.lazy.LazyColumn {
+                if (entries.isEmpty()) item { Text("No errors recorded.") }
+                items(entries.size) { i ->
+                    val e = entries[entries.size - 1 - i]
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        Text(e.context + (if (e.count > 1) " ×${e.count}" else "") + " · " + timeAgo(e.at), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(e.message, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = { if (entries.isNotEmpty()) TextButton({ app.log.clear() }) { Text("Clear log") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+}

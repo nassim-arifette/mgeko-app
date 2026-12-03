@@ -26,9 +26,17 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Offline chapters: a folder per chapter holding `meta.json` and one file per page, written straight from the network. */
 class Downloads(private val context: Context, private val db: Db, private val prefs: Prefs) {
-    val dir = File(context.filesDir, "downloads")
+    private val appDir = File(context.filesDir, "downloads")
+    private val documentsDir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "Mgeko")
 
-    private fun meta(chapterId: String) = File(File(dir, chapterId), "meta.json")
+    /** The folder of a chapter: where it already is, else where new downloads go. */
+    fun folder(chapterId: String): File {
+        val safe = chapterId.replace('/', '_')
+        val all = listOf(File(appDir, safe), File(documentsDir, safe))
+        return all.firstOrNull { it.isDirectory } ?: if (prefs.settings.value.downloadDir == "documents" && DOCUMENTS_OK) all[1] else all[0]
+    }
+
+    private fun meta(chapterId: String) = File(folder(chapterId), "meta.json")
 
     /** The saved chapter, when all of it is on disk. */
     suspend fun saved(chapterId: String): ChapterData? = withContext(Dispatchers.IO) {
@@ -55,7 +63,7 @@ class Downloads(private val context: Context, private val db: Db, private val pr
 
     suspend fun remove(chapterId: String) {
         db.downloads().remove(chapterId)
-        withContext(Dispatchers.IO) { File(dir, chapterId).deleteRecursively() }
+        withContext(Dispatchers.IO) { folder(chapterId).deleteRecursively() }
     }
 
     /** One worker drains the queue; it survives the app being closed and waits for the network it is allowed to use. */
@@ -64,13 +72,18 @@ class Downloads(private val context: Context, private val db: Db, private val pr
         val work = OneTimeWorkRequestBuilder<DownloadWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(network).build()).build()
         WorkManager.getInstance(context).enqueueUniqueWork("downloads", ExistingWorkPolicy.KEEP, work)
     }
+
+    companion object {
+        /** From Android 11 an app may write its own files under Documents without any permission. */
+        val DOCUMENTS_OK = android.os.Build.VERSION.SDK_INT >= 30
+    }
 }
 
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as App
         val dao = app.db.downloads()
-        val store = PageStore(app.client, File(app.cacheDir, "pages"), app.downloads.dir)
+        val store = PageStore(app.client, File(app.cacheDir, "pages"), app.downloads::folder)
         dao.requeueRunning()
         while (true) {
             val d = dao.next() ?: return Result.success()
@@ -94,15 +107,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 val bytes = withContext(Dispatchers.IO) {
                     app.downloads.writeMeta(c)
-                    File(app.downloads.dir, c.id).listFiles()?.sumOf { it.length() } ?: 0L
+                    app.downloads.folder(c.id).listFiles()?.sumOf { it.length() } ?: 0L
                 }
                 // The row may have been removed while its pages were coming in.
                 if (dao.get(c.id) != null) dao.put(d.copy(state = Download.STATE_DONE, pageCount = c.pages.size, donePages = c.pages.size, bytes = bytes, error = null))
-                else File(app.downloads.dir, c.id).deleteRecursively()
+                else app.downloads.folder(c.id).deleteRecursively()
             } catch (e: CancellationException) {
                 dao.requeueRunning()
                 throw e
             } catch (e: Exception) {
+                app.log.add("downloads", e)
                 if (dao.get(d.chapterId) != null) dao.put(d.copy(state = Download.STATE_FAILED, error = e.message ?: "Download failed"))
             }
         }

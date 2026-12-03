@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -89,6 +90,8 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         val readIds = remember(read) { read.toHashSet() }
         val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
         PullToRefreshBox(refreshing, { refreshing = true; attempt++ }) {
+            var tracking by remember { mutableStateOf(false) }
+            if (tracking) TrackingDialog(app, d.slug, d.title) { tracking = false }
             val header: LazyListScope.() -> Unit = {
                 item {
                     Row(Modifier.padding(12.dp)) {
@@ -118,8 +121,9 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                     Text(d.summary, maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, modifier = Modifier.clickable { expanded = !expanded }.padding(12.dp))
                 }
                 item {
-                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ onComments(d.commentSlug ?: d.slug) }) { Text("Comments") }
+                        OutlinedButton({ tracking = true }) { Text("Tracking") }
                         if (d.id != null) OutlinedButton({ if (app.prefs.user.value == null) note = "Sign in from Settings to rate." else rating = true }) { Text("Rate") }
                         OutlinedButton({ scope.launch { app.repo.setRead(d, d.chapters.map { it.id }, readIds.size < d.chapters.size) } }) { Text(if (readIds.size < d.chapters.size) "Mark all read" else "Mark all unread") }
                     }

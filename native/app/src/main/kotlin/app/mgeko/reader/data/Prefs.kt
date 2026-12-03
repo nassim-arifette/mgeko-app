@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,10 @@ data class Settings(
     val autoUpdate: Boolean = true,
     /** `system`, `light` or `dark`. */
     val theme: String = "system",
+    /** `app` (private storage) or `documents` (Documents/Mgeko, visible to file managers). */
+    val downloadDir: String = "app",
+    /** Vertical reader zoom, 1 = fit width. */
+    val readerZoom: Float = 1f,
 )
 
 class Prefs(context: Context, scope: CoroutineScope) {
@@ -45,6 +50,8 @@ class Prefs(context: Context, scope: CoroutineScope) {
         val notify = booleanPreferencesKey("notifyNewChapters")
         val autoUpdate = booleanPreferencesKey("autoUpdate")
         val theme = stringPreferencesKey("theme")
+        val downloadDir = stringPreferencesKey("downloadDir")
+        val readerZoom = floatPreferencesKey("readerZoom")
         val user = stringPreferencesKey("user")
         val recent = stringPreferencesKey("recentSearches")
     }
@@ -55,6 +62,7 @@ class Prefs(context: Context, scope: CoroutineScope) {
             this[K.safeMode] ?: d.safeMode, this[K.readerGap] ?: d.readerGap, this[K.keepScreenOn] ?: d.keepScreenOn,
             this[K.readerMode] ?: d.readerMode, this[K.wifiOnly] ?: d.wifiOnlyDownloads, this[K.notify] ?: d.notifyNewChapters,
             this[K.autoUpdate] ?: d.autoUpdate, this[K.theme] ?: d.theme,
+            this[K.downloadDir] ?: d.downloadDir, this[K.readerZoom] ?: d.readerZoom,
         )
     }
 
@@ -79,6 +87,8 @@ class Prefs(context: Context, scope: CoroutineScope) {
             it[K.notify] = s.notifyNewChapters
             it[K.autoUpdate] = s.autoUpdate
             it[K.theme] = s.theme
+            it[K.downloadDir] = s.downloadDir
+            it[K.readerZoom] = s.readerZoom
         }
     }
 

@@ -76,7 +76,7 @@ fun HomeScreen(app: App, onManga: (String) -> Unit) {
         refreshing = false
     }
     var forYou by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
-    LaunchedEffect(Unit) { forYou = runCatching { app.recommender.forYou() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) { forYou = runCatching { app.recommender.forYou() }.onFailure { app.log.add("recommend", it) }.getOrDefault(emptyList()) }
     LoadBox(state, { state = Load.Busy; attempt++ }) { home ->
         PullToRefreshBox(refreshing, { refreshing = true; app.http.expire(); attempt++ }) {
             LazyColumn(Modifier.fillMaxSize()) {
@@ -221,7 +221,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit) {
             },
         )
     }
-    PullToRefreshBox(refreshing, { refreshing = true; scope.launch { runCatching { app.repo.refreshLibrary() }; refreshing = false } }) {
+    PullToRefreshBox(refreshing, { refreshing = true; scope.launch { runCatching { app.repo.refreshLibrary() }.onFailure { app.log.add("library.refresh", it) }; refreshing = false } }) {
         Column(Modifier.fillMaxSize()) {
             OutlinedTextField(query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
             if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

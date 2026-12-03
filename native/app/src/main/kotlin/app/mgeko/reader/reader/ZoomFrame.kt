@@ -13,8 +13,9 @@ import androidx.recyclerview.widget.RecyclerView
  * At 1x touches go straight to the list; once zoomed this frame pans, scrolls and flings the list itself.
  */
 @SuppressLint("ViewConstructor")
-class ZoomFrame(context: Context, private val list: RecyclerView, private val onTap: () -> Unit) : FrameLayout(context) {
-    private var scale = 1f
+class ZoomFrame(context: Context, private val list: RecyclerView, private val onTap: () -> Unit, private val onZoom: (Float) -> Unit = {}) : FrameLayout(context) {
+    var scale = 1f
+        private set
     private var owning = false
 
     init {
@@ -27,18 +28,35 @@ class ZoomFrame(context: Context, private val list: RecyclerView, private val on
         scale = s
         list.scaleX = s
         list.scaleY = s
-        list.translationX = tx.coerceIn(width * (1 - s), 0f)
-        list.translationY = ty.coerceIn(height * (1 - s), 0f)
+        // Below 1x the pages are narrower and centred, and the list is made taller so it still fills the screen.
+        val h = if (s < 1f && height > 0) (height / s).toInt() else LayoutParams.MATCH_PARENT
+        if (list.layoutParams.height != h) list.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, h)
+        list.translationX = if (s < 1f) width * (1 - s) / 2 else tx.coerceIn(width * (1 - s), 0f)
+        list.translationY = if (s < 1f) 0f else ty.coerceIn(height * (1 - s), 0f)
+    }
+
+    /** Sets the zoom from the reader's buttons or the saved value, keeping the middle of the screen in place. */
+    fun zoomTo(s: Float) {
+        val to = s.coerceIn(MIN_SCALE, MAX_SCALE)
+        val k = to / scale
+        place(to, width / 2f - (width / 2f - list.translationX) * k, height / 2f - (height / 2f - list.translationY) * k)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        post { place(scale, list.translationX, list.translationY) }
     }
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
-            val s = (scale * d.scaleFactor).coerceIn(1f, MAX_SCALE)
+            val s = (scale * d.scaleFactor).coerceIn(MIN_SCALE, MAX_SCALE)
             val k = s / scale
             // The point under the fingers stays under them.
             place(s, d.focusX - (d.focusX - list.translationX) * k, d.focusY - (d.focusY - list.translationY) * k)
             return true
         }
+
+        override fun onScaleEnd(d: ScaleGestureDetector) = onZoom(scale)
     })
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -64,13 +82,14 @@ class ZoomFrame(context: Context, private val list: RecyclerView, private val on
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             place(1f, 0f, 0f)
+            onZoom(1f)
             return true
         }
     })
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         pinch.onTouchEvent(ev)
-        if (scale == 1f && ev.pointerCount == 1 && !owning) return super.dispatchTouchEvent(ev)
+        if (scale <= 1f && ev.pointerCount == 1 && !owning) return super.dispatchTouchEvent(ev)
         if (!owning) {
             owning = true
             // The list stops following the first finger.
@@ -84,7 +103,8 @@ class ZoomFrame(context: Context, private val list: RecyclerView, private val on
         return true
     }
 
-    private companion object {
+    companion object {
+        const val MIN_SCALE = 0.5f
         const val MAX_SCALE = 3f
     }
 }

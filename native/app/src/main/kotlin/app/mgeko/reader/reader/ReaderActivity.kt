@@ -48,6 +48,8 @@ class ReaderActivity : ComponentActivity() {
     private lateinit var title: TextView
     private lateinit var counter: TextView
     private lateinit var slider: android.widget.SeekBar
+    private lateinit var zoomRow: LinearLayout
+    private lateinit var zoomLabel: TextView
     private lateinit var prev: TextView
     private lateinit var next: TextView
     private var content: View? = null
@@ -59,7 +61,7 @@ class ReaderActivity : ComponentActivity() {
     private var reactions = Reactions()
     private val reactionLabels = HashMap<String, TextView>()
 
-    private val store by lazy { PageStore(app.client, File(cacheDir, "pages"), app.downloads.dir) }
+    private val store by lazy { PageStore(app.client, File(cacheDir, "pages"), app.downloads::folder) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -127,10 +129,19 @@ class ReaderActivity : ComponentActivity() {
                 chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://comments/" + Uri.encode(it.id)), this@ReaderActivity, MainActivity::class.java)) }
             })
         }
+        zoomLabel = label("100%") {}
+        zoomRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            addView(label("−") { zoomBy(-0.1f) })
+            addView(zoomLabel)
+            addView(label("+") { zoomBy(0.1f) })
+            addView(label("Reset") { zoomBy(null) })
+        }
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xCC000000.toInt())
             addView(social)
+            addView(zoomRow)
             addView(slider)
             addView(nav)
         }
@@ -264,12 +275,26 @@ class ReaderActivity : ComponentActivity() {
                     if (dy > 0 && !rv.canScrollVertically(1)) showBars(true)
                 }
             })
-        }, ::toggleBars)
+        }, ::toggleBars, ::zoomed).apply { zoomTo(s.readerZoom) }
+        zoomRow.visibility = if (paged) View.GONE else View.VISIBLE
+        zoomLabel.text = "${Math.round(s.readerZoom * 100)}%"
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         title.text = "${c.mangaTitle} · ${c.name}"
         prev.alpha = if (c.prev != null) 1f else 0.3f
         next.alpha = if (c.next != null) 1f else 0.3f
         moved(position, adapter)
+    }
+
+    /** Remembers the zoom of the vertical reader for the next chapters. */
+    private fun zoomed(z: Float) {
+        zoomLabel.text = "${Math.round(z * 100)}%"
+        app.scope.launch { app.prefs.update { it.copy(readerZoom = z) } }
+    }
+
+    private fun zoomBy(step: Float?) {
+        val frame = content as? ZoomFrame ?: return
+        frame.zoomTo(if (step == null) 1f else Math.round((frame.scale + step) * 10) / 10f)
+        zoomed(frame.scale)
     }
 
     /** Goes to a page chosen on the slider. */
@@ -292,7 +317,7 @@ class ReaderActivity : ComponentActivity() {
             finished = c.id
             app.scope.launch {
                 app.repo.finished(c.mangaSlug, c.id)
-                if (app.trackerSync.state.value.accounts.isNotEmpty()) runCatching { app.trackerSync.sync(listOf(c.mangaSlug)) }
+                if (app.trackerSync.state.value.accounts.isNotEmpty()) runCatching { app.trackerSync.sync(listOf(c.mangaSlug)).errors.forEach { app.log.add("trackers.sync", java.io.IOException(it)) } }.onFailure { app.log.add("trackers.sync", it) }
             }
             // The next chapter's page list is fetched ahead so "Next" opens without a wait.
             c.next?.let { id -> lifecycleScope.launch { runCatching { app.downloads.saved(id) ?: app.site.chapter(id) } } }
