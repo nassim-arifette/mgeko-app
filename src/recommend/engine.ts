@@ -38,7 +38,8 @@ export interface Sources {
   /** The site's own recommendations for a series. */
   sitePicks(mangaId: number): Promise<MangaCard[]>;
   /** AniList entries of the series, in the same order (`null` = unknown there). */
-  external(seeds: SeedRef[]): Promise<(External | null)[]>;
+  /** `null`: unknown to AniList; `undefined`: not answered, asked again next time. */
+  external(seeds: SeedRef[]): Promise<(External | null | undefined)[]>;
 }
 
 /** What was learned earlier; `undefined` = never asked or too old. */
@@ -60,24 +61,26 @@ export interface Context {
   safe: boolean;
 }
 
-/** Bounds on what one list may fetch. */
-const LIMITS = {
+/** Bounds on what one list may fetch. Exported so scripts/recommend-eval.ts can measure other values. */
+export const LIMITS = {
   /** Genres and tags queried by monthly popularity. */
   queries: 5,
   /** Of those, the ones queried a second time by rating or all-time popularity. */
   deepQueries: 3,
   /** AniList recommendations looked up on the site. */
-  externalRecs: 12,
-  recsPerSeed: 3,
+  externalRecs: 20,
+  recsPerSeed: 8,
   /** Series pages read to know the votes and every tag of the best candidates. */
   details: 12,
-  /** Series of the user looked up on AniList in one request. */
-  seeds: 6,
+  /** Series of the user looked up on AniList (in requests of `BATCH`). */
+  seeds: 20,
+  /** Names of an AniList recommendation searched on the site before giving up. */
+  namesTried: 3,
 };
 /** Under this many series a tag is small enough for its top rated series to be meaningful. */
 const SMALL_TAG = 300;
-/** In "For you", a recommendation from one series counts less than the whole taste of the user. */
-const FOR_YOU_EXTERNAL = 0.6;
+/** In "For you", how much AniList reader recommendations count next to the taste of the user. Exported for scripts/recommend-eval.ts. */
+export const WEIGHTS = { forYouExternal: 1 };
 
 /** A series of the user, as "For you" needs it. */
 export interface UserEntry extends SeedRef {
@@ -148,14 +151,16 @@ class Pool {
 async function resolveSlug(ctx: Context, rec: ExternalRec): Promise<string | null | undefined> {
   const known = ctx.memory.slugOf(rec.id);
   if (known !== undefined) return known;
-  const term = rec.names[0];
-  let results: MangaCard[];
-  try {
-    results = await ctx.sources.suggest(term);
-  } catch {
-    return undefined;
+  // The site often lists a series under another of its names: the next ones are tried when the first finds nothing.
+  let hit: MangaCard | undefined;
+  for (const term of rec.names.slice(0, LIMITS.namesTried)) {
+    try {
+      hit = pickSuggestion(rec.names, await ctx.sources.suggest(term));
+    } catch {
+      return undefined;
+    }
+    if (hit) break;
   }
-  const hit = pickSuggestion(rec.names, results);
   ctx.memory.saveSlugOf(rec.id, hit?.slug ?? null);
   if (hit && !ctx.memory.meta(hit.slug)) ctx.memory.saveMeta(hit.slug, { title: hit.title, cover: hit.cover, rating: hit.rating });
   return hit?.slug ?? null;
@@ -279,7 +284,8 @@ async function externalOf(ctx: Context, seeds: SeedRef[]): Promise<Map<string, E
     try {
       const found = await ctx.sources.external(missing);
       missing.forEach((s, i) => {
-        const e = found[i] ?? null;
+        const e = found[i];
+        if (e === undefined) return;
         ctx.memory.saveExternal(s.slug, e);
         if (e) out.set(s.slug, e);
       });
@@ -349,6 +355,6 @@ export async function forYou(ctx: Context, entries: UserEntry[], exclude: Set<st
     }
   }
   const top = seeds[0]?.w ?? 0;
-  const recs = [...byId.values()].map(({ rec, parts }) => ({ rec, strength: FOR_YOU_EXTERNAL * combineExternal([...parts, { weight: top, strength: 0 }]) }));
+  const recs = [...byId.values()].map(({ rec, parts }) => ({ rec, strength: WEIGHTS.forYouExternal * combineExternal([...parts, { weight: top, strength: 0 }]) }));
   return recommend(ctx, { profile, recs, picks: [], exclude, limit });
 }

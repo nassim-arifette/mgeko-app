@@ -314,6 +314,22 @@ describe('engine', () => {
     expect(asked).toEqual([undefined, 77]);
   });
 
+  it('finds a recommendation listed on the site under another of its names', async () => {
+    const ctx = context({
+      external: async (seeds) => seeds.map(() => ({ id: 2, features: {}, recs: [{ id: 9, names: ['ORV', 'Omniscient Reader', 'Third Name', 'Fourth'], votes: 300 }] })),
+    });
+    expect(slugs(await similar(ctx, seed, 10))).toContain('omniscient-reader');
+    expect(ctx.calls.filter((c) => c.startsWith('suggest'))).toEqual(['suggest ORV', 'suggest Omniscient Reader']);
+  });
+
+  it('asks AniList again for the series whose request failed', async () => {
+    let asked = 0;
+    const ctx = context({ external: async (seeds) => (asked++, seeds.map(() => undefined)) });
+    await similar(ctx, seed, 10);
+    await similar(ctx, seed, 10);
+    expect(asked).toBe(2);
+  });
+
   it('puts the site picks forward', async () => {
     const plain = slugs(await similar(context(), { ...seed, genres: ['Action'] }, 10));
     expect(plain).not.toContain('weak-murim');
