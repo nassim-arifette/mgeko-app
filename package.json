@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "vitest run",
     "typecheck": "tsc",
     "android:sync": "npm run build && cap sync android",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleRelease"
@@ -12,8 +13,10 @@
   "description": "Personal Android app to read mgeko.cc",
   "devDependencies": {
     "@capacitor/cli": "^6.2.4",
+    "jsdom": "^25.0.1",
     "typescript": "^5.9.3",
-    "vite": "^5.4.21"
+    "vite": "^5.4.21",
+    "vitest": "^2.1.9"
   },
   "dependencies": {
     "@capacitor-community/keep-awake": "^5.0.1",

@@ -152,3 +152,31 @@ export function parseSuggest(html: string): MangaCard[] {
 export async function suggest(term: string): Promise<MangaCard[]> {
   return parseSuggest(await getText(`/autocomplete?term=${encodeURIComponent(term)}`));
 }
+
+/** Latest chapter releases listed on `/jumbo/manga/` (one card per updated series, newest first). */
+export function parseLatestReleases(html: string): MangaCard[] {
+  const doc = parseHtml(html);
+  const out: MangaCard[] = [];
+  const seen = new Set<string>();
+  for (const a of doc.querySelectorAll('ul.novel-list.chapters li.novel-item a[href*="/manga/"]')) {
+    const slug = mangaSlugFromHref(a.getAttribute('href'));
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const rating = parseFloat(txt(a.querySelector('.score')).replace(/[^\d.]/g, ''));
+    const latest = txt(a.querySelector('.chapter-title')).replace(/^chapter\s+/i, '');
+    out.push({
+      slug,
+      title: txt(a.querySelector('.novel-title')) || a.getAttribute('title') || slug,
+      cover: imgSrc(a.querySelector('img')),
+      latest: latest ? chapterLabel(latest) : undefined,
+      rating: Number.isFinite(rating) ? rating : undefined,
+      badge: txt(a.querySelector('.status')) || undefined,
+      updated: txt(a.querySelector('.novel-stats span')).replace(/^.*?added\s+/i, '') || undefined,
+    });
+  }
+  return out;
+}
+
+export async function latestReleases(): Promise<MangaCard[]> {
+  return parseLatestReleases(await getText('/jumbo/manga/'));
+}

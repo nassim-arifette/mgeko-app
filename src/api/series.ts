@@ -51,7 +51,14 @@ export function parseManga(slug: string, html: string, chaptersHtml?: string | n
   summary = summary.replace(/\n\s*\n+/g, '\n\n').trim();
   const idMatch = doc.documentElement.innerHTML.match(/manga_id['"]?\s*:\s*(\d+)/);
   const author = txt(doc.querySelector('[itemprop="author"]'));
-  const chapters = chaptersHtml == null ? parseChaptersDoc(doc) : parseChapters(chaptersHtml);
+  const readCount = numOrNull(doc.documentElement.innerHTML.match(/readedCount\s*:\s*(\d+)/)?.[1]);
+  let chapters: Chapter[];
+  if (chaptersHtml != null) chapters = parseChapters(chaptersHtml);
+  else {
+    chapters = parseChaptersDoc(doc);
+    // The list embedded in the series page shows an "eye" on every chapter even when signed out: not an account marker then.
+    if (readCount === null) for (const c of chapters) c.viewed = undefined;
+  }
   return {
     slug,
     commentSlug: doc.documentElement.innerHTML.match(/CallComments\(\s*1\s*,\s*'([^']+)'/)?.[1] ?? doc.documentElement.innerHTML.match(/submitComment\('([^']+)'/)?.[1],
@@ -68,7 +75,7 @@ export function parseManga(slug: string, html: string, chaptersHtml?: string | n
     genres: [...doc.querySelectorAll('.categories a')].map(txt).filter(Boolean),
     summary,
     lastUpdate: txt(doc.querySelector('.updinfo strong')),
-    readCount: numOrNull(doc.documentElement.innerHTML.match(/readedCount\s*:\s*(\d+)/)?.[1]),
+    readCount,
     chapters,
   };
 }
