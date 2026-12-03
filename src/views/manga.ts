@@ -1,9 +1,10 @@
 import { chapterTime, manga, rateManga, setRemoteBookmark, type MangaDetail, type Chapter } from '../api';
 import { currentSession } from '../account';
-import { navigate, back, type Ctx } from '../router';
+import { back, type Ctx } from '../router';
 import * as store from '../store';
 import * as dl from '../downloads';
 import { mountComments } from './comments';
+import { virtualList, type VirtualList } from './virtualList';
 import { markRead, pullViewed } from '../sync';
 import { shortAgo, confirmSheet, cover, errorBox, esc, icon, statusLabel, toast } from '../ui';
 
@@ -35,11 +36,17 @@ export async function mangaView({ el, params }: Ctx) {
     toast('Offline: showing cached data');
   }
 
-  const draw = () => render(el, d);
-  draw();
+  render(el, d);
+  const list = chapterList(el, d);
+  // Store and download changes only repaint the favourite button and the chapter rows on screen.
+  const update = () => {
+    el.querySelector('#fav')?.classList.toggle('fav-on', store.isFavorite(d.slug));
+    list.repaint();
+  };
+  update();
   if (openTab.slug === d.slug && openTab.tab === 'comments') queueMicrotask(() => el.querySelector<HTMLElement>('#mtabs [data-tab=comments]')?.click());
-  const offStore = store.onStoreChange(() => updateDynamic(el, d));
-  const offDl = dl.onDownloadsChange(() => updateDynamic(el, d));
+  const offStore = store.onStoreChange(update);
+  const offDl = dl.onDownloadsChange(update);
 
   el.addEventListener('click', async (e) => {
     const t = e.target as HTMLElement;
@@ -55,12 +62,13 @@ export async function mangaView({ el, params }: Ctx) {
       cm.hidden = tab !== 'comments';
       el.querySelectorAll<HTMLElement>('#mtabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
       if (tab === 'comments' && !cm.children.length) void mountComments(cm, d.commentSlug || d.slug);
+      if (tab === 'chapters') (list.refresh(), list.repaint());
       if (t.closest('.topbar')) el.querySelector('#mtabs')!.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     if (t.closest('#sort')) {
       sortAsc = !sortAsc;
-      return draw();
+      return list.setItems(sortAsc ? [...d.chapters].reverse() : d.chapters);
     }
     if (t.closest('#dlAll')) return downloadMenu(d);
     if (t.closest('#rate')) return rateMenu(d);
@@ -82,19 +90,16 @@ export async function mangaView({ el, params }: Ctx) {
     }
   });
 
-  let pressTimer: number | undefined;
-  const list = el.querySelector<HTMLElement>('#chapters');
   el.addEventListener('contextmenu', (e) => {
     const row = (e.target as HTMLElement).closest<HTMLElement>('[data-ch]');
     if (!row) return;
     e.preventDefault();
-    clearTimeout(pressTimer);
     chapterMenu(d, row.dataset.ch!);
   });
-  void list;
   return () => {
     offStore();
     offDl();
+    list.destroy();
   };
 }
 
@@ -204,7 +209,6 @@ function resumeTarget(d: MangaDetail): { id: string; label: string } | null {
 }
 
 function render(el: HTMLElement, d: MangaDetail) {
-  const chs = sortAsc ? [...d.chapters].reverse() : d.chapters;
   const target = resumeTarget(d);
   el.innerHTML = `
     <header class="topbar float"><button class="icon-btn glass" id="back" aria-label="Back">${icon('back')}</button>
@@ -242,15 +246,7 @@ function render(el: HTMLElement, d: MangaDetail) {
         <button class="icon-btn sm" id="sort" aria-label="Sort">${icon('sort')}</button>
       </div>
     </div>
-    <ul class="chapters" id="chapters">
-      ${chs
-        .map(
-          (c) => `<li data-ch="${esc(c.id)}"><a href="#/read/${encodeURIComponent(d.slug)}/${encodeURIComponent(c.id)}">
-            <div class="ch-main"><span class="ch-name">${esc(c.name)}</span><span class="ch-date">${esc(shortAgo(c.ago))}</span></div>
-          </a><button class="dl-btn" data-dl="${esc(c.id)}" aria-label="Download"></button></li>`,
-        )
-        .join('')}
-    </ul>
+    <ul class="chapters virtual" id="chapters"></ul>
     ${!d.chapters.length ? '<p class="muted pad">No chapters available.</p>' : ''}
     </div>
   `;
@@ -262,32 +258,47 @@ function render(el: HTMLElement, d: MangaDetail) {
       if (p.scrollHeight <= p.clientHeight + 4) btn.remove();
     });
   }
-  updateDynamic(el, d);
 }
 
-function updateDynamic(el: HTMLElement, d: MangaDetail) {
-  el.querySelector('#fav')?.classList.toggle('fav-on', store.isFavorite(d.slug));
-  const read = store.readSet(d.slug);
-  const h = store.historyFor(d.slug);
-  for (const li of el.querySelectorAll<HTMLElement>('#chapters li')) {
-    const id = li.dataset.ch!;
-    li.classList.toggle('read', read.has(id));
-    li.classList.toggle('current', h?.chapterId === id);
-    const b = li.querySelector<HTMLElement>('.dl-btn')!;
-    const q = dl.queued(id);
-    const state = dl.isDownloaded(id) ? 'done' : q ? q.state : 'none';
-    if (b.dataset.state === state && state !== 'running') continue;
-    b.dataset.state = state;
-    if (state === 'done') b.innerHTML = icon('check');
-    else if (state === 'running') {
-      const pct = q && q.total ? Math.round((q.done / q.total) * 100) : 0;
-      b.innerHTML = `<span class="ring" style="--p:${pct}"></span>`;
-    } else if (state === 'queued') b.innerHTML = `<span class="ring wait"></span>`;
-    else if (state === 'error') b.innerHTML = icon('alert');
-    else b.innerHTML = icon('download');
-  }
+/** Height of a chapter row, fixed in CSS (`.chapters.virtual li`) so the list can be windowed. */
+const ROW_HEIGHT = 62;
+
+/** The chapter list: only the rows near the viewport exist, so series with 900+ chapters stay light. */
+function chapterList(el: HTMLElement, d: MangaDetail): VirtualList<Chapter> {
+  // Read once per repaint, not once per row.
+  let read = store.readSet(d.slug);
+  let current = store.historyFor(d.slug)?.chapterId;
+  const list = virtualList<Chapter>(el.querySelector<HTMLElement>('#chapters')!, {
+    items: sortAsc ? [...d.chapters].reverse() : d.chapters,
+    rowHeight: ROW_HEIGHT,
+    key: (c) => c.id,
+    html: (c) => `<li data-ch="${esc(c.id)}"><a href="#/read/${encodeURIComponent(d.slug)}/${encodeURIComponent(c.id)}">
+        <div class="ch-main"><span class="ch-name">${esc(c.name)}</span><span class="ch-date">${esc(shortAgo(c.ago))}</span></div>
+      </a><button class="dl-btn" data-dl="${esc(c.id)}" aria-label="Download"></button></li>`,
+    paint: (li, c) => paintRow(li, c.id, read, current),
+  });
+  const repaint = list.repaint;
+  list.repaint = () => {
+    read = store.readSet(d.slug);
+    current = store.historyFor(d.slug)?.chapterId;
+    repaint();
+  };
+  return list;
 }
 
-export function openManga(slug: string) {
-  navigate('#/manga/' + encodeURIComponent(slug));
+function paintRow(li: HTMLElement, id: string, read: Set<string>, current: string | undefined) {
+  li.classList.toggle('read', read.has(id));
+  li.classList.toggle('current', current === id);
+  const b = li.querySelector<HTMLElement>('.dl-btn')!;
+  const q = dl.queued(id);
+  const state = dl.isDownloaded(id) ? 'done' : q ? q.state : 'none';
+  if (b.dataset.state === state && state !== 'running') return;
+  b.dataset.state = state;
+  if (state === 'done') b.innerHTML = icon('check');
+  else if (state === 'running') {
+    const pct = q && q.total ? Math.round((q.done / q.total) * 100) : 0;
+    b.innerHTML = `<span class="ring" style="--p:${pct}"></span>`;
+  } else if (state === 'queued') b.innerHTML = `<span class="ring wait"></span>`;
+  else if (state === 'error') b.innerHTML = icon('alert');
+  else b.innerHTML = icon('download');
 }

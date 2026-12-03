@@ -180,6 +180,10 @@ h1, h2, h3, h4 { margin: 0; }
 .chapters { list-style: none; margin: 0; padding: 0 8px 20px; }
 .chapters li { display: flex; align-items: center; border-radius: 12px; transition: background .15s; }
 .chapters li:active { background: var(--bg2); }
+/* Windowed chapter list (series page): every row has the same height, off-screen rows are padding. */
+.chapters.virtual { overflow-anchor: none; }
+.chapters.virtual li { height: 62px; }
+.chapters.virtual .ch-name, .chapters.virtual .ch-date { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chapters li > a { flex: 1; min-width: 0; padding: 13px 10px; }
 .ch-main { display: flex; flex-direction: column; gap: 2px; }
 .ch-name { font-weight: 600; font-size: 15px; }
