@@ -39,6 +39,7 @@ class App : Application(), SingletonImageLoader.Factory {
     }
     val http by lazy { Http(client, cookies, db.httpCache()) }
     val site by lazy { SiteApi(http) }
+    val repo by lazy { app.mgeko.reader.data.Repo(db, site, prefs) }
 
     override fun onCreate() {
         super.onCreate()
