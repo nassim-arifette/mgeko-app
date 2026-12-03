@@ -1,6 +1,7 @@
 package app.mgeko.reader.ui
 
 import androidx.compose.material3.IconButton
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Refresh
@@ -240,20 +241,22 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     var genres by rememberSaveable { mutableStateOf(listOf<String>()) }
     var excluded by rememberSaveable { mutableStateOf(listOf<String>()) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
+    var total by remember { mutableIntStateOf(0) }
+    var minChapters by rememberSaveable { mutableIntStateOf(0) }
     val recent by app.prefs.recentSearches.collectAsState()
     val open = { slug: String -> if (query.isNotBlank()) scope.launch { app.prefs.pushRecentSearch(query) }; onManga(slug) }
-    fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, excludeGenres = excluded, safeMode = app.prefs.settings.value.safeMode)
+    fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, excludeGenres = excluded, safeMode = app.prefs.settings.value.safeMode, minChapters = minChapters)
 
     val request by app.browseRequest.collectAsState()
     LaunchedEffect(request) {
         val (wantedSort, genre) = request ?: return@LaunchedEffect
         app.browseRequest.value = null
-        query = ""; type = ""; status = ""; excluded = emptyList()
+        query = ""; type = ""; status = ""; excluded = emptyList(); minChapters = 0
         sort = wantedSort
         genres = listOfNotNull(genre)
         grid.scrollToItem(0)
     }
-    LaunchedEffect(query, sort, type, status, genres, excluded) {
+    LaunchedEffect(query, sort, type, status, genres, excluded, minChapters) {
         if (query.isNotEmpty()) delay(350)
         state = Load.Busy
         state = try {
@@ -261,6 +264,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
             items = r.items
             page = 1
             pages = r.numPages
+            total = r.total
             Load.Ok(Unit)
         } catch (e: Exception) {
             Load.Failed(message(e))
@@ -279,10 +283,22 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     }
     Column {
         OutlinedTextField(query, { query = it }, placeholder = { Text("Search series") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
-        val active = genres.size + excluded.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1)
+        val active = genres.size + excluded.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1) + (if (minChapters > 0) 1 else 0)
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(active > 0, { showFilters = true }, { Text(if (active > 0) "Filters · $active" else "Filters") })
             FilterChip(false, { showFilters = true }, { Text(Catalogue.SORTS.firstOrNull { it.first == sort }?.second ?: "Sort") })
+            if (state is Load.Ok && total > 0) Text("$total series", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // The filters in use, each removed by a tap.
+        if (active > 0) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val chip: @Composable (String, () -> Unit) -> Unit = { label, remove ->
+                androidx.compose.material3.InputChip(true, remove, { Text(label, fontSize = 12.sp) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove", Modifier.width(14.dp)) })
+            }
+            if (type.isNotEmpty()) chip(Catalogue.TYPES.firstOrNull { it.first == type }?.second ?: type) { type = "" }
+            if (status.isNotEmpty()) chip(Catalogue.STATUSES.firstOrNull { it.first == status }?.second ?: status) { status = "" }
+            if (minChapters > 0) chip("$minChapters+ chapters") { minChapters = 0 }
+            for (g in genres) chip(g) { genres = genres - g }
+            for (g in excluded) chip("− $g") { excluded = excluded - g }
         }
         if (showFilters) androidx.compose.material3.ModalBottomSheet({ showFilters = false }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -293,6 +309,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
                 group("Sort by") { for ((id, label) in Catalogue.SORTS) FilterChip(sort == id, { sort = id; scope.launch { grid.scrollToItem(0) } }, { Text(label) }) }
                 group("Type") { for ((id, label) in Catalogue.TYPES) FilterChip(type == id, { type = id }, { Text(label) }) }
                 group("Status") { for ((id, label) in Catalogue.STATUSES) FilterChip(status == id, { status = id }, { Text(label) }) }
+                group("Chapters") { for (n in listOf(0, 20, 50, 100, 300)) FilterChip(minChapters == n, { minChapters = n }, { Text(if (n == 0) "Any" else "$n+") }) }
                 // One tap includes a genre, a second excludes it, a third clears it.
                 group("Genres · tap again to exclude") {
                     for (g in (Catalogue.GENRES + genres + excluded).distinct()) FilterChip(g in genres || g in excluded, {
@@ -304,7 +321,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
                     }, { Text(if (g in excluded) "Not $g" else g) })
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    androidx.compose.material3.OutlinedButton({ sort = "latest"; type = ""; status = ""; genres = emptyList(); excluded = emptyList() }, Modifier.weight(1f)) { Text("Reset") }
+                    androidx.compose.material3.OutlinedButton({ sort = "latest"; type = ""; status = ""; genres = emptyList(); excluded = emptyList(); minChapters = 0 }, Modifier.weight(1f)) { Text("Reset") }
                     androidx.compose.material3.Button({ showFilters = false }, Modifier.weight(1f)) { Text("Apply") }
                 }
             }

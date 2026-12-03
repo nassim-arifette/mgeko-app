@@ -225,7 +225,7 @@ class TrackerSync(private val db: Db, private val site: SiteApi, private val cli
 
     // The three services behind the same three operations
 
-    /** Sets by hand the series a bookmarked one is on a service; "" forgets it. */
+    /** Sets by hand the series a bookmarked one is on a service; "" forgets it, [SKIP] leaves it untracked. */
     fun setLink(slug: String, id: String, series: String) = update { s ->
         s.copy(links = s.links + (slug to (s.links[slug].orEmpty() + (id to series))), pushed = s.pushed + (slug to (s.pushed[slug].orEmpty() - id)))
     }
@@ -329,6 +329,7 @@ class TrackerSync(private val db: Db, private val site: SiteApi, private val cli
                         update { s -> s.copy(links = s.links + (e.slug to (s.links[e.slug].orEmpty() + (id to found)))) }
                         delay(GAP.getValue(id))
                     }
+                    if (link == SKIP) return@forEachIndexed
                     if (link.isEmpty()) {
                         unmatched++
                         return@forEachIndexed
@@ -352,6 +353,7 @@ class TrackerSync(private val db: Db, private val site: SiteApi, private val cli
     }
 
     companion object {
+        const val SKIP = "skip"
         const val ANILIST = "anilist"
         const val MAL = "mal"
         const val KITSU_KEY = "kitsu"

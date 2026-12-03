@@ -107,6 +107,9 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
     }
     val context = LocalContext.current
     val toast = { text: String -> Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+    LaunchedEffect(state) {
+        if (state is Load.Ok && app.http.servedStale("/manga/$slug/")) toast("Offline: showing cached data")
+    }
     var rating by remember { mutableStateOf(false) }
     var similar by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
     val detail = (state as? Load.Ok)?.value

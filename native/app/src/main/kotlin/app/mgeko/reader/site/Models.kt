@@ -21,6 +21,8 @@ data class BrowseFilters(
     val includeGenres: List<String> = emptyList(),
     val excludeGenres: List<String> = emptyList(),
     val safeMode: Boolean = true,
+    /** Only series with at least this many chapters (0: any). */
+    val minChapters: Int = 0,
 )
 
 data class BrowsePage(val items: List<MangaCard>, val page: Int, val numPages: Int, val total: Int)

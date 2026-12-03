@@ -100,8 +100,8 @@ class ReaderActivity : ComponentActivity() {
             chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://manga/" + Uri.encode(it.mangaSlug)), this@ReaderActivity, MainActivity::class.java)) }
         }.apply { setPadding(0, 32, 0, 32); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
         counter = label("") {}
-        prev = label("‹ Prev") { chapter?.prev?.let(::switchTo) }
-        next = label("Next ›") { chapter?.next?.let(::switchTo) }
+        prev = label("‹ Prev") { chapter?.prev?.let(::switchTo) }.apply { setPadding(28, 32, 20, 32) }
+        next = label("Next ›") { chapter?.next?.let(::switchTo) }.apply { setPadding(20, 32, 28, 32) }
         val mode = label("Mode") { cycleMode() }
         val top = LinearLayout(this).apply {
             setBackgroundColor(0xCC000000.toInt())
@@ -125,11 +125,14 @@ class ReaderActivity : ComponentActivity() {
         val nav = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(prev)
-            addView(counter.apply { gravity = Gravity.CENTER; setPadding(0, 32, 0, 32); isSingleLine = true }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            // The counter keeps its full width; the free space goes on both sides of it.
+            addView(View(this@ReaderActivity), LinearLayout.LayoutParams(0, 0, 1f))
+            addView(counter.apply { gravity = Gravity.CENTER; setPadding(0, 32, 0, 32); isSingleLine = true })
+            addView(View(this@ReaderActivity), LinearLayout.LayoutParams(0, 0, 1f))
             // Zoom: − and +, and a tap on the percentage puts it back to 100%.
-            addView(label("−") { zoomBy(-0.1f) }.apply { setPadding(24, 32, 24, 32) })
+            addView(label("−") { zoomBy(-0.1f) }.apply { setPadding(16, 32, 16, 32) })
             addView(zoomLabel.apply { setPadding(8, 32, 8, 32) })
-            addView(label("+") { zoomBy(0.1f) }.apply { setPadding(24, 32, 24, 32) })
+            addView(label("+") { zoomBy(0.1f) }.apply { setPadding(16, 32, 16, 32) })
             addView(next)
         }
         // Shown only at the end of the chapter: reactions, comments, and where to go next.
@@ -224,7 +227,40 @@ class ReaderActivity : ComponentActivity() {
         if (show) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    private fun toggleBars() = showBars(bars.visibility != View.VISIBLE)
+    private var tapX = 0f
+    private var tapY = 0f
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) { tapX = ev.x; tapY = ev.y }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /**
+     * A tap on a page. Paged: the sides turn the page, following the reading direction. Vertical: the top and
+     * bottom quarters scroll by most of a screen. The middle shows or hides the bars.
+     */
+    private fun toggleBars() {
+        val hidden = bars.visibility != View.VISIBLE
+        when (val v = content) {
+            is ViewPager2 -> {
+                val x = tapX / root.width.coerceAtLeast(1)
+                if (hidden && (x <= 0.3f || x >= 0.7f)) {
+                    val forward = (x >= 0.7f) != (v.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+                    val to = v.currentItem + if (forward) 1 else -1
+                    if (to in 0 until (v.adapter?.itemCount ?: 0)) v.setCurrentItem(to, true)
+                    return
+                }
+            }
+            is ZoomFrame -> {
+                val y = tapY / root.height.coerceAtLeast(1)
+                if (hidden && (y < 0.25f || y > 0.75f)) {
+                    v.list.smoothScrollBy(0, ((if (y < 0.25f) -0.8f else 0.8f) * root.height / v.scale).toInt())
+                    return
+                }
+            }
+        }
+        showBars(hidden)
+    }
 
     private fun switchTo(id: String) {
         showBars(false)
@@ -234,11 +270,18 @@ class ReaderActivity : ComponentActivity() {
     }
 
     private fun cycleMode() {
-        val order = listOf("vertical", "paged-ltr", "paged-rtl")
-        lifecycleScope.launch {
-            app.prefs.update { it.copy(readerMode = order[(order.indexOf(it.readerMode) + 1) % order.size]) }
-            chapter?.let(::show)
-        }
+        val modes = listOf("vertical" to "Vertical scroll", "paged-ltr" to "Page by page · left to right", "paged-rtl" to "Page by page · right to left")
+        val now = modes.indexOfFirst { it.first == app.prefs.settings.value.readerMode }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Reading options")
+            .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), now) { dialog, i ->
+                dialog.dismiss()
+                if (i != now) lifecycleScope.launch {
+                    app.prefs.update { it.copy(readerMode = modes[i].first) }
+                    chapter?.let(::show)
+                }
+            }
+            .show()
     }
 
     private fun message(text: String?, retry: (() -> Unit)? = null) {

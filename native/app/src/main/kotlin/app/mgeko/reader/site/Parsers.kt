@@ -86,6 +86,7 @@ fun browseQuery(f: BrowseFilters, page: Int): String = buildList {
     if (f.status.isNotEmpty()) add("status=" + enc(f.status))
     if (f.includeGenres.isNotEmpty()) add("include_genres=" + enc(f.includeGenres.joinToString(",")))
     if (f.excludeGenres.isNotEmpty()) add("exclude_genres=" + enc(f.excludeGenres.joinToString(",")))
+    if (f.minChapters > 0) add("min_chapters=${f.minChapters}")
     add("safe_mode=" + if (f.safeMode) "1" else "0")
 }.joinToString("&")
 

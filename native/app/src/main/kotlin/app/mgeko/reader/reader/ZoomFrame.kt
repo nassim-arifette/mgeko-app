@@ -13,7 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
  * At 1x touches go straight to the list; once zoomed this frame pans, scrolls and flings the list itself.
  */
 @SuppressLint("ViewConstructor")
-class ZoomFrame(context: Context, private val list: RecyclerView, private val onTap: () -> Unit, private val onZoom: (Float) -> Unit = {}) : FrameLayout(context) {
+class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () -> Unit, private val onZoom: (Float) -> Unit = {}) : FrameLayout(context) {
     var scale = 1f
         private set
     private var owning = false

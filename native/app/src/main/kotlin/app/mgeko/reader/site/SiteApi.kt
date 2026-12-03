@@ -44,7 +44,7 @@ class SiteApi(private val http: Http) {
 
     suspend fun browse(f: BrowseFilters, page: Int = 1): BrowsePage {
         val res = parseBrowse(http.getText("/browse-comics/data/?" + browseQuery(f, page)))
-        if (page != 1 || f.q.isEmpty() || f.includeGenres.isNotEmpty() || f.excludeGenres.isNotEmpty() || f.type.isNotEmpty() || f.status.isNotEmpty()) return res
+        if (page != 1 || f.q.isEmpty() || f.includeGenres.isNotEmpty() || f.excludeGenres.isNotEmpty() || f.type.isNotEmpty() || f.status.isNotEmpty() || f.minChapters > 0) return res
         // The site search misses some titles that its autocomplete finds: put those first.
         val have = res.items.mapTo(HashSet()) { it.slug }
         val add = runCatching { suggest(f.q) }.getOrDefault(emptyList()).filter { it.slug !in have }

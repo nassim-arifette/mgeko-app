@@ -380,6 +380,15 @@ private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String)
                             style = MaterialTheme.typography.bodySmall,
                         )
                         OutlinedTextField(first, { first = it }, label = { Text("Client ID") }, singleLine = true)
+                        if (id == TrackerSync.ANILIST) {
+                            OutlinedTextField(second, { second = it }, label = { Text("Or paste an access token") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                            TextButton(enabled = !busy && second.isNotBlank(), onClick = {
+                                run {
+                                    try { sync.connectAniList(second); dialog = null } catch (e: java.io.IOException) { error = errorText(e) }
+                                    ""
+                                }
+                            }) { Text("Use this token") }
+                        }
                     }
                     if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -430,7 +439,7 @@ fun TrackerLinkDialog(app: App, slug: String, title: String, service: String, on
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true)
                 if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                if (results?.isEmpty() == true && error.isEmpty()) Text("Nothing found.", style = MaterialTheme.typography.bodySmall)
+                if (results?.isEmpty() == true && error.isEmpty()) Text("No result. Try another title.", style = MaterialTheme.typography.bodySmall)
                 for (m in results.orEmpty().take(6)) {
                     val usable = service != FILE || m.malId != null
                     TextButton(enabled = usable, onClick = {
@@ -448,7 +457,9 @@ fun TrackerLinkDialog(app: App, slug: String, title: String, service: String, on
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            if (service != FILE) TextButton({ app.trackerSync.setLink(slug, service, TrackerSync.SKIP); onLinked(); onClose() }) { Text("Do not track") }
+        },
         dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
     )
 }
@@ -467,7 +478,7 @@ fun TrackingDialog(app: App, slug: String, title: String, onClose: () -> Unit) {
                 for (id in listOf(FILE) + TrackerSync.ORDER.filter { it in state.accounts }) {
                     val linked = if (id == FILE) null else state.links[slug]?.get(id)
                     TextButton({ service = id }) {
-                        Text((if (id == FILE) "List file" else TrackerSync.NAMES.getValue(id)) + if (linked.isNullOrEmpty()) "" else " · linked")
+                        Text((if (id == FILE) "List file" else TrackerSync.NAMES.getValue(id)) + when { linked == TrackerSync.SKIP -> " · not tracked"; linked.isNullOrEmpty() -> ""; else -> " · linked" })
                     }
                 }
                 if (state.accounts.isEmpty()) Text("Connect AniList, MyAnimeList or Kitsu in Settings to link this series on an account.", style = MaterialTheme.typography.bodySmall)
