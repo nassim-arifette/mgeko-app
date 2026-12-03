@@ -42,6 +42,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val comments by lazy { app.mgeko.reader.site.Comments(http) }
     val downloads by lazy { app.mgeko.reader.data.Downloads(this, db, prefs) }
     val updater by lazy { app.mgeko.reader.data.Updater(this, client) }
+    val recommender by lazy { app.mgeko.reader.data.Recommender(db, site, prefs) }
     val repo by lazy { app.mgeko.reader.data.Repo(db, site, prefs) }
 
     override fun onCreate() {

@@ -87,7 +87,7 @@ class ReaderActivity : ComponentActivity() {
     }
 
     private fun buildBars() {
-        title = label("") { finish() }.apply { maxLines = 1 }
+        title = label("") { finish() }.apply { setPadding(0, 32, 0, 32); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
         counter = label("") {}
         prev = label("‹ Previous") { chapter?.prev?.let(::switchTo) }
         next = label("Next ›") { chapter?.next?.let(::switchTo) }
@@ -106,8 +106,9 @@ class ReaderActivity : ComponentActivity() {
         }
         val social = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            for ((kind, emoji) in REACTIONS) addView(label(emoji) { react(kind) }.also { reactionLabels[kind] = it })
-            addView(label("Comments") {
+            val cell = { v: TextView -> addView(v.apply { gravity = Gravity.CENTER; setPadding(0, 32, 0, 32) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
+            for ((kind, emoji) in REACTIONS) cell(label(emoji) { react(kind) }.also { reactionLabels[kind] = it })
+            cell(label("Comments") {
                 chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://comments/" + Uri.encode(it.id)), this@ReaderActivity, MainActivity::class.java)) }
             })
         }

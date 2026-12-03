@@ -70,6 +70,8 @@ fun HomeScreen(app: App, onManga: (String) -> Unit) {
         }
         refreshing = false
     }
+    var forYou by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
+    LaunchedEffect(Unit) { forYou = runCatching { app.recommender.forYou() }.getOrDefault(emptyList()) }
     LoadBox(state, { state = Load.Busy; attempt++ }) { home ->
         PullToRefreshBox(refreshing, { refreshing = true; app.http.expire(); attempt++ }) {
             LazyColumn(Modifier.fillMaxSize()) {
@@ -77,6 +79,14 @@ fun HomeScreen(app: App, onManga: (String) -> Unit) {
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(home.popular, key = { it.slug }) { m -> Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, m.latest) { onManga(m.slug) } } }
+                    }
+                }
+                if (forYou.isNotEmpty()) {
+                    item { Section("For you") }
+                    item {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(forYou, key = { it.slug }) { m -> Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, m.rating?.let { "★ $it" }) { onManga(m.slug) } } }
+                        }
                     }
                 }
                 item { Section("Latest updates") }
