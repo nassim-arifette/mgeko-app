@@ -1,0 +1,152 @@
+package app.mgeko.reader.data
+
+import android.content.Context
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
+
+@Serializable
+@Entity(tableName = "library")
+data class LibraryEntry(
+    @PrimaryKey val slug: String,
+    val title: String,
+    val cover: String,
+    val addedAt: Long = 0,
+    val chapterCount: Int = 0,
+    val latestChapter: String? = null,
+    /** Id of the newest chapter, to tell whether it has been read. */
+    val latestId: String? = null,
+    /** Release time of the latest chapter (epoch ms). */
+    val latestAt: Long? = null,
+    /** Site-wide id of the latest chapter; grows with upload time, so it orders series by update. */
+    val latestOrder: Long? = null,
+    val checkedAt: Long? = null,
+    /** True once the series is known to be bookmarked on the mgeko account. */
+    val remote: Boolean? = null,
+)
+
+@Serializable
+@Entity(tableName = "history")
+data class HistoryEntry(
+    @PrimaryKey val slug: String,
+    val title: String,
+    val cover: String,
+    val chapterId: String,
+    val chapterName: String,
+    val page: Int = 0,
+    val pageCount: Int = 0,
+    val updatedAt: Long = 0,
+)
+
+@Entity(tableName = "read", primaryKeys = ["slug", "chapterId"])
+data class ReadChapter(val slug: String, val chapterId: String)
+
+/** A read/unread change waiting to be sent to the account. */
+@Entity(tableName = "pending_viewed", primaryKeys = ["slug", "chapterId"])
+data class PendingViewed(val slug: String, val chapterId: String, val read: Boolean)
+
+@Entity(tableName = "http_cache")
+data class HttpCacheEntry(@PrimaryKey val path: String, val at: Long, val body: String)
+
+@Entity(tableName = "downloads")
+data class Download(
+    @PrimaryKey val chapterId: String,
+    val mangaSlug: String,
+    val mangaTitle: String,
+    val cover: String,
+    val name: String,
+    val pageCount: Int = 0,
+    val donePages: Int = 0,
+    val bytes: Long = 0,
+    /** One of the `STATE_` constants. */
+    val state: Int = STATE_QUEUED,
+    val error: String? = null,
+    @ColumnInfo(index = true) val createdAt: Long = 0,
+) {
+    companion object {
+        const val STATE_QUEUED = 0
+        const val STATE_RUNNING = 1
+        const val STATE_DONE = 2
+        const val STATE_FAILED = 3
+    }
+}
+
+@Dao
+interface LibraryDao {
+    @Query("SELECT * FROM library") fun watch(): Flow<List<LibraryEntry>>
+    @Query("SELECT * FROM library") suspend fun all(): List<LibraryEntry>
+    @Query("SELECT * FROM library WHERE slug = :slug") suspend fun get(slug: String): LibraryEntry?
+    @Query("SELECT EXISTS(SELECT 1 FROM library WHERE slug = :slug)") fun watchIsFavorite(slug: String): Flow<Boolean>
+    @Upsert suspend fun put(e: LibraryEntry)
+    @Upsert suspend fun putAll(e: List<LibraryEntry>)
+    @Query("DELETE FROM library WHERE slug = :slug") suspend fun remove(slug: String)
+}
+
+@Dao
+interface HistoryDao {
+    @Query("SELECT * FROM history ORDER BY updatedAt DESC") fun watch(): Flow<List<HistoryEntry>>
+    @Query("SELECT * FROM history ORDER BY updatedAt DESC") suspend fun all(): List<HistoryEntry>
+    @Query("SELECT * FROM history WHERE slug = :slug") fun watchFor(slug: String): Flow<HistoryEntry?>
+    @Query("SELECT * FROM history WHERE slug = :slug") suspend fun get(slug: String): HistoryEntry?
+    @Upsert suspend fun put(e: HistoryEntry)
+    @Upsert suspend fun putAll(e: List<HistoryEntry>)
+    @Query("DELETE FROM history WHERE slug = :slug") suspend fun remove(slug: String)
+    @Query("DELETE FROM history") suspend fun clear()
+}
+
+@Dao
+interface ReadDao {
+    @Query("SELECT chapterId FROM read WHERE slug = :slug") fun watch(slug: String): Flow<List<String>>
+    @Query("SELECT chapterId FROM read WHERE slug = :slug") suspend fun of(slug: String): List<String>
+    @Query("SELECT * FROM read") suspend fun all(): List<ReadChapter>
+    @Query("SELECT * FROM read") fun watchAll(): Flow<List<ReadChapter>>
+    @Upsert suspend fun add(e: List<ReadChapter>)
+    @Query("DELETE FROM read WHERE slug = :slug AND chapterId IN (:ids)") suspend fun remove(slug: String, ids: List<String>)
+
+    @Query("SELECT * FROM pending_viewed") suspend fun pending(): List<PendingViewed>
+    @Upsert suspend fun putPending(e: List<PendingViewed>)
+    @Query("DELETE FROM pending_viewed WHERE slug = :slug AND chapterId = :chapterId") suspend fun removePending(slug: String, chapterId: String)
+}
+
+@Dao
+interface HttpCacheDao {
+    @Query("SELECT * FROM http_cache WHERE path = :path") suspend fun get(path: String): HttpCacheEntry?
+    @Upsert suspend fun put(e: HttpCacheEntry)
+    @Query("DELETE FROM http_cache WHERE path LIKE :prefix || '%'") suspend fun removePrefix(prefix: String)
+    @Query("DELETE FROM http_cache WHERE path NOT IN (SELECT path FROM http_cache ORDER BY at DESC LIMIT :keep)") suspend fun trim(keep: Int)
+}
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY createdAt") fun watch(): Flow<List<Download>>
+    @Query("SELECT * FROM downloads WHERE mangaSlug = :slug") fun watchFor(slug: String): Flow<List<Download>>
+    @Query("SELECT * FROM downloads WHERE chapterId = :id") suspend fun get(id: String): Download?
+    @Query("SELECT * FROM downloads WHERE state != ${Download.STATE_DONE} ORDER BY createdAt LIMIT 1") suspend fun next(): Download?
+    @Upsert suspend fun put(e: Download)
+    @Query("UPDATE downloads SET state = ${Download.STATE_QUEUED}, error = NULL WHERE state IN (${Download.STATE_RUNNING}, ${Download.STATE_FAILED})") suspend fun requeue()
+    @Query("DELETE FROM downloads WHERE chapterId = :id") suspend fun remove(id: String)
+}
+
+@Database(
+    entities = [LibraryEntry::class, HistoryEntry::class, ReadChapter::class, PendingViewed::class, HttpCacheEntry::class, Download::class],
+    version = 1,
+)
+abstract class Db : RoomDatabase() {
+    abstract fun library(): LibraryDao
+    abstract fun history(): HistoryDao
+    abstract fun read(): ReadDao
+    abstract fun httpCache(): HttpCacheDao
+    abstract fun downloads(): DownloadDao
+
+    companion object {
+        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "mgeko.db").build()
+    }
+}

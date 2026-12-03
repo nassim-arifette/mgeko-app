@@ -1,0 +1,136 @@
+package app.mgeko.reader.site
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.jsoup.Jsoup
+import java.net.URLEncoder
+
+data class Session(val loggedIn: Boolean, val user: String?)
+
+/** One page of `/portal/bookmark/`: its series and the highest page number it links to. */
+fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
+    val doc = Jsoup.parse(html)
+    if (doc.selectFirst("input[name=pass]") != null) throw IllegalStateException("Not signed in")
+    val lastPage = doc.select(".pagination a[href*=page=]").mapNotNull { Regex("page=(\\d+)").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
+    val out = LinkedHashMap<String, MangaCard>()
+    for (a in (doc.selectFirst("#_libnovels") ?: doc).select("a[href*=/manga/]")) {
+        val slug = mangaSlugFromHref(a.attr("href")) ?: continue
+        if (slug in out) continue
+        val img = a.selectFirst("img") ?: a.closest("li")?.selectFirst("img")
+        val title = a.attr("title").ifEmpty { img?.attr("alt").orEmpty().ifEmpty { txt(a) } }
+        if (title.isEmpty()) continue
+        out[slug] = MangaCard(slug, title, imgSrc(img))
+    }
+    return out.values.toList() to maxOf(lastPage, 1)
+}
+
+class SiteApi(private val http: Http) {
+    @Serializable private data class UserCheck(val logged_in: Boolean = false, val user: String? = null)
+
+    private fun obj(text: String): JsonObject? = runCatching { SiteJson.decodeFromString<JsonObject>(text) }.getOrNull()
+    private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
+
+    // ---- Catalogue ----
+
+    suspend fun mostViewed(period: String): List<MangaCard> = parseMostViewed(http.getText("/api/most-viewed/?period=$period"))
+
+    suspend fun suggest(term: String): List<MangaCard> = parseSuggest(http.getText("/autocomplete?term=" + URLEncoder.encode(term, "UTF-8").replace("+", "%20")))
+
+    suspend fun browse(f: BrowseFilters, page: Int = 1): BrowsePage {
+        val res = parseBrowse(http.getText("/browse-comics/data/?" + browseQuery(f, page)))
+        if (page != 1 || f.q.isEmpty() || f.includeGenres.isNotEmpty() || f.excludeGenres.isNotEmpty() || f.type.isNotEmpty() || f.status.isNotEmpty()) return res
+        // The site search misses some titles that its autocomplete finds: put those first.
+        val have = res.items.mapTo(HashSet()) { it.slug }
+        val add = runCatching { suggest(f.q) }.getOrDefault(emptyList()).filter { it.slug !in have }
+        return res.copy(items = add + res.items, total = res.total + add.size)
+    }
+
+    /** One page (about 50 series) of the latest-releases feed, always fetched fresh. */
+    suspend fun latestReleases(page: Int = 1): List<MangaCard> = parseLatestReleases(http.getText("/jumbo/manga/?results=$page&filter=All", fresh = true))
+
+    // ---- Series ----
+
+    suspend fun manga(slug: String, fresh: Boolean = false): MangaDetail = coroutineScope {
+        val page = async { http.getText("/manga/$slug/", fresh) }
+        val chapters = async { runCatching { http.getText("/manga/$slug/all-chapters/", fresh) }.getOrNull() }
+        parseManga(slug, page.await(), chapters.await())
+    }
+
+    suspend fun siteRecommendations(mangaId: Long): List<MangaCard> = parseRecommendations(http.getText("/get/recommendation/?manga_id=$mangaId"))
+
+    suspend fun chapter(id: String): ChapterData = parseChapter(id, http.getText("/reader/en/$id/"))
+
+    /** Fresh account "viewed" state by chapter id (empty when signed out). */
+    suspend fun viewedState(slug: String): Map<String, Pair<Long, Boolean>> =
+        parseChapters(http.getText("/manga/$slug/all-chapters/", fresh = true)).filter { it.viewed != null && it.order != 0L }.associate { it.id to (it.order to it.viewed!!) }
+
+    /** Toggles the account "viewed" marker of a chapter; returns the new state. */
+    suspend fun toggleViewed(num: Long): Boolean {
+        val d = obj(http.postJson("/chapter/changeview/", buildJsonObject { put("chapterId", num) }.toString()).second)
+        if (d?.str("status") != "success") throw IllegalStateException(if (d?.str("message") == "login") "Sign in to track chapters." else "Could not update the chapter marker.")
+        return d.str("action") == "added"
+    }
+
+    suspend fun rateManga(mangaId: Long, rating: Int) {
+        val (status, text) = http.postJson("/put/manga/ratings/", buildJsonObject { put("manga_id", mangaId); put("rating", rating) }.toString())
+        val d = obj(text) ?: throw IllegalStateException("Server error ($status)")
+        if (d.str("login") == "false") throw IllegalStateException("Sign in to rate.")
+        if (d.str("success") != "true") throw IllegalStateException(d.str("message") ?: "Rating refused by mgeko.")
+    }
+
+    // ---- Account ----
+
+    suspend fun session(): Session = runCatching {
+        val d = SiteJson.decodeFromString<UserCheck>(http.getText("/usercheck/", fresh = true))
+        Session(d.logged_in, if (d.logged_in) d.user else null)
+    }.getOrDefault(Session(false, null))
+
+    private suspend fun formToken(path: String): String =
+        Jsoup.parse(http.getText(path, fresh = true)).selectFirst("input[name=csrfmiddlewaretoken]")?.attr("value").orEmpty()
+
+    suspend fun login(user: String, pass: String): Session {
+        http.postForm("/portal/api/login/", mapOf("csrfmiddlewaretoken" to formToken("/portal/api/login/"), "user" to user, "pass" to pass))
+        http.invalidate()
+        return session()
+    }
+
+    /** Returns the session and the site's error message, if any. */
+    suspend fun signup(user: String, email: String, pass: String): Pair<Session, String> {
+        val (_, text) = http.postForm("/portal/api/signup/", mapOf("csrfmiddlewaretoken" to formToken("/portal/api/signup/"), "user" to user, "email" to email, "pass" to pass, "passc" to pass))
+        http.invalidate()
+        return session() to txt(Jsoup.parse(text).selectFirst(".an-error, .error, .errorlist, .alert, .messages"))
+    }
+
+    suspend fun logout() {
+        val token = runCatching { formToken("/jumbo/manga/") }.getOrDefault("")
+        runCatching { http.postForm("/portal/api/logout/", mapOf("csrfmiddlewaretoken" to token)) }
+        http.cookies.clear()
+        http.invalidate()
+    }
+
+    suspend fun setRemoteBookmark(mangaId: Long, on: Boolean): Boolean {
+        val (_, text) = http.postJson(if (on) "/api/v1/addbookmark/" else "/api/v1/bookmarkremovel/", buildJsonObject { put("manga_id", mangaId) }.toString())
+        return obj(text)?.str("action") == "success"
+    }
+
+    /** Series bookmarked on the site account (all pages). */
+    suspend fun remoteBookmarks(): List<MangaCard> {
+        val out = LinkedHashMap<String, MangaCard>()
+        var last = 1
+        var page = 1
+        while (page <= last && page <= 50) {
+            val (items, lastPage) = parseBookmarksPage(http.getText("/portal/bookmark/?page=$page", fresh = true))
+            last = maxOf(last, lastPage)
+            val before = out.size
+            for (m in items) out.putIfAbsent(m.slug, m)
+            if (out.size == before) break
+            page++
+        }
+        return out.values.toList()
+    }
+}
