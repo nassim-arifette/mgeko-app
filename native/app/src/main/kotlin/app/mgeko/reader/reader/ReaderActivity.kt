@@ -24,7 +24,6 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import app.mgeko.reader.App
 import app.mgeko.reader.data.HistoryEntry
-import app.mgeko.reader.data.ReadChapter
 import app.mgeko.reader.site.ChapterData
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -49,6 +48,7 @@ class ReaderActivity : ComponentActivity() {
     private var position = 0
     private var loading: Job? = null
     private var cover = ""
+    private var finished: String? = null
 
     private val store by lazy { PageStore(app.client, File(cacheDir, "pages"), app.downloads.dir) }
 
@@ -200,7 +200,12 @@ class ReaderActivity : ComponentActivity() {
         val c = chapter ?: return
         counter.text = "${p + 1} / ${c.pages.size}"
         adapter.preload(p)
-        if (p >= c.pages.size - 2) lifecycleScope.launch { app.db.read().add(listOf(ReadChapter(c.mangaSlug, c.id))) }
+        if (p >= c.pages.size - 2 && finished != c.id) {
+            finished = c.id
+            app.scope.launch { app.repo.finished(c.mangaSlug, c.id) }
+        }
+        // Keeps "Continue" current even if the app is killed without onStop.
+        if (p % 5 == 0) saveProgress()
     }
 
     private fun saveProgress() {

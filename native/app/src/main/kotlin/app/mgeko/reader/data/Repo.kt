@@ -63,4 +63,16 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
             runCatching { site.toggleViewed(c.order) }.onFailure { db.read().putPending(listOf(PendingViewed(d.slug, c.id, read))) }
         }
     }
+
+    /** Marks a chapter read when its last pages are reached, on this device and on the account. */
+    suspend fun finished(slug: String, chapterId: String) {
+        if (chapterId in db.read().of(slug)) return
+        db.read().add(listOf(ReadChapter(slug, chapterId)))
+        if (prefs.user.value == null) return
+        // The site only offers a toggle: read its current state first so a chapter already marked is not unmarked.
+        runCatching {
+            val (order, viewed) = site.viewedState(slug)[chapterId] ?: return
+            if (!viewed) site.toggleViewed(order)
+        }.onFailure { db.read().putPending(listOf(PendingViewed(slug, chapterId, true))) }
+    }
 }
