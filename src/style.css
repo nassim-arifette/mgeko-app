@@ -425,3 +425,4 @@ img.avatar.big { object-fit: cover; }
 .log-item:last-of-type { border-bottom: 0; }
 .log-item small { display: block; color: var(--muted); font-size: 11px; }
 .log-item p { margin: 4px 0 0; font-size: 12px; word-break: break-word; }
+.lib-search { margin: 0 16px 10px; flex: none; }
