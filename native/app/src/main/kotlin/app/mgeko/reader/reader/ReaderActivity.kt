@@ -229,7 +229,7 @@ class ReaderActivity : ComponentActivity() {
                     if (p == c.pages.size - 1) showBars(true)
                 }
             })
-        } else RecyclerView(this).apply {
+        } else ZoomFrame(this, RecyclerView(this).apply {
             val lm = LinearLayoutManager(context)
             layoutManager = lm
             setHasFixedSize(true)
@@ -248,7 +248,7 @@ class ReaderActivity : ComponentActivity() {
                     if (dy > 0 && !rv.canScrollVertically(1)) showBars(true)
                 }
             })
-        }
+        }, ::toggleBars)
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         title.text = "${c.mangaTitle} · ${c.name}"
         prev.alpha = if (c.prev != null) 1f else 0.3f
