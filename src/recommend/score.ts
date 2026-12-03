@@ -239,6 +239,8 @@ export interface Candidate extends RatingInput {
   external?: number;
   /** Times it was recommended for this series on the site. */
   sitePicks?: number;
+  /** Only found while looking for discoveries: it may only take a discovery place. */
+  discoveryOnly?: boolean;
 }
 
 export interface Scored {
@@ -248,6 +250,14 @@ export interface Scored {
   relevance: number;
   /** Comparable rating out of 5, see `weightedRating`. */
   stars: number;
+  /** 0 to 1: share of the taste its genres and tags cover, see `match`. */
+  closeness: number;
+  /** Site rating as shown, before `weightedRating`. */
+  rating?: number;
+  /** How well known it is: all-time views and votes, when known. */
+  views?: number;
+  votes?: number;
+  discoveryOnly?: boolean;
 }
 
 /** Features of a profile that count for a full match: its strongest ones, so a broad taste does not make every match look weak. */
@@ -275,10 +285,11 @@ const popularity = (views: number | undefined) => (views && views > 0 ? Math.max
  */
 export function scoreCandidate(c: Candidate, profile: Weights, totals: Record<string, number>): Scored {
   const picks = c.sitePicks ? 0.5 + 0.1 * Math.min(5, c.sitePicks) : 0;
-  const relevance = match(c.features, profile, totals) + 0.8 * (c.external ?? 0) + picks;
+  const closeness = match(c.features, profile, totals);
+  const relevance = closeness + 0.8 * (c.external ?? 0) + picks;
   const stars = weightedRating(c);
   const score = relevance * (0.3 + 0.7 * quality(stars)) * (1 + 0.08 * popularity(c.views));
-  return { slug: c.slug, score, relevance, stars };
+  return { slug: c.slug, score, relevance, stars, closeness, rating: c.rating, views: c.views, votes: c.votes, discoveryOnly: c.discoveryOnly };
 }
 
 /** Candidates, best first. Ties are broken by rating then slug, so the order never depends on the order of arrival. */
@@ -287,6 +298,63 @@ export function rankCandidates(candidates: Candidate[], profile: Weights, totals
     .map((c) => scoreCandidate(c, profile, totals))
     .filter((s) => s.score > 0)
     .sort((a, b) => b.score - a.score || b.stars - a.stars || a.slug.localeCompare(b.slug));
+}
+
+// ---- Discoveries ------------------------------------------------------------
+
+/** Comparable rating a discovery needs: about a 4.4 from 25 votes, or a 4.3 from 60. */
+export const DISCOVERY_STARS = 4.2;
+/** Shown rating that makes a series worth checking as a discovery while its number of votes is still a guess. */
+const DISCOVERY_SHOWN_RATING = 4.5;
+/** Fewer views than this rarely come with enough votes to trust the rating. */
+export const DISCOVERY_MIN_VIEWS = 300_000;
+/** A discovery is at most this share as well known as the usual picks of the list. */
+const DISCOVERY_FAME = 0.6;
+/** And at least this close to the taste (by genres and tags), next to the usual picks. */
+const DISCOVERY_CLOSENESS = 0.4;
+
+const median = (xs: number[]) => {
+  if (!xs.length) return undefined;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+
+/**
+ * Up to `slots` discoveries for a list whose usual picks are `main`: series of `rest` much less known than those
+ * (fewer views, or fewer votes when the views are unknown) that still match the taste and are well rated, best first.
+ * `guess`: picks the series whose page is worth reading, while their votes and most of their tags are not known yet.
+ */
+export function findDiscoveries(main: Scored[], rest: Scored[], slots: number, guess = false): Scored[] {
+  const views = median(main.flatMap((s) => (s.views ? [s.views] : [])));
+  const votes = median(main.flatMap((s) => (s.votes !== undefined ? [s.votes] : [])));
+  const closeness = median(main.map((s) => s.closeness)) ?? 0;
+  const good = (s: Scored) => s.stars >= DISCOVERY_STARS || (guess && s.votes === undefined && (s.rating ?? 0) >= DISCOVERY_SHOWN_RATING && (s.views ?? 0) >= DISCOVERY_MIN_VIEWS);
+  const lesserKnown = (s: Scored) => (s.views && views ? s.views < DISCOVERY_FAME * views : s.votes !== undefined && votes ? s.votes < DISCOVERY_FAME * votes : false);
+  return (
+    rest
+      .filter((s) => good(s) && (guess || s.closeness >= DISCOVERY_CLOSENESS * closeness) && lesserKnown(s))
+      // No popularity bonus here: among discoveries, the closest and best rated come first.
+      .map((s) => ({ s, value: s.relevance * quality(s.stars) }))
+      .sort((a, b) => b.value - a.value || b.s.stars - a.s.stars || a.s.slug.localeCompare(b.s.slug))
+      .slice(0, slots)
+      .map((x) => x.s)
+  );
+}
+
+/** The usual picks of a list of `limit` series: the best ranked, apart from those only found for discoveries. */
+export function usualPicks(ranked: Scored[], limit: number, slots: number): Scored[] {
+  return ranked.filter((s) => !s.discoveryOnly).slice(0, Math.max(0, limit - slots));
+}
+
+/** The `limit` series to show: the usual picks, then up to `slots` discoveries. Slots without a discovery go to the next best series. */
+export function withDiscoveries(ranked: Scored[], limit: number, slots: number): Scored[] {
+  const main = usualPicks(ranked, limit, slots);
+  const inMain = new Set(main.map((s) => s.slug));
+  const rest = ranked.filter((s) => !inMain.has(s.slug));
+  const found = findDiscoveries(main, rest, slots);
+  const taken = new Set(found.map((s) => s.slug));
+  const fill = rest.filter((s) => !taken.has(s.slug) && !s.discoveryOnly).slice(0, limit - main.length - found.length);
+  return [...main, ...fill, ...found];
 }
 
 /** 0 to 1 from the votes of an AniList recommendation: 20 votes is a solid one. */

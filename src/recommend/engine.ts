@@ -12,6 +12,10 @@ import {
   seriesFeatures,
   seriesWeight,
   tasteProfile,
+  findDiscoveries,
+  usualPicks,
+  withDiscoveries,
+  DISCOVERY_MIN_VIEWS,
   type Candidate,
   type Weights,
 } from './score';
@@ -72,6 +76,10 @@ export const LIMITS = {
   recsPerSeed: 8,
   /** Series pages read to know the votes and every tag of the best candidates. */
   details: 12,
+  /** Last places of a list kept for less known but well rated series, and pages read to check them. */
+  discoveries: 6,
+  discoveryDetails: 8,
+  discoveryQueries: 3,
   /** Series of the user looked up on AniList (in requests of `BATCH`). */
   seeds: 20,
   /** Names of an AniList recommendation searched on the site before giving up. */
@@ -79,6 +87,8 @@ export const LIMITS = {
 };
 /** Under this many series a tag is small enough for its top rated series to be meaningful. */
 const SMALL_TAG = 300;
+/** Largest tag whose best rated series are worth a look for discoveries. */
+const DISCOVERY_TAG = 1500;
 /** In "For you", how much AniList reader recommendations count next to the taste of the user. Exported for scripts/recommend-eval.ts. */
 export const WEIGHTS = { forYouExternal: 1 };
 
@@ -181,14 +191,20 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
   const pool = new Pool(ctx, req.exclude);
   let answered = false;
 
-  const addPage = (feature: string, page: { items: MangaCard[]; total: number } | null) => {
+  /** `discovery`: a list asked for discoveries only; what is found nowhere else may only take a discovery place. */
+  const addPage = (feature: string, page: { items: MangaCard[]; total: number } | null, discovery = false) => {
     if (!page) return;
     answered = true;
     // Nothing in safe mode says nothing about the tag without it: an empty tag is only remembered as such outside safe mode.
     if (page.total > 0 || !ctx.safe) memory.saveTotal(feature, page.total);
     for (const card of page.items) {
+      const known = pool.entries.has(card.slug);
       const e = pool.get(card.slug);
       if (!e) continue;
+      if (!discovery) e.cand.discoveryOnly = false;
+      else if (!known) e.cand.discoveryOnly = true;
+      // Being among the best rated of a tag is no reason to count the tag twice for a series found elsewhere.
+      else if (!e.cand.discoveryOnly) continue;
       pool.addCard(e, card);
       e.listed = true;
       if (!e.cand.features.includes(feature)) e.cand.features.push(feature);
@@ -200,9 +216,24 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
     const pages = await Promise.all(queries.map((f) => sources.browse(f, 'popular_monthly').catch(() => null)));
     queries.forEach((f, i) => addPage(f, pages[i]));
     // The month's popular series miss older and quieter ones: ask again for what matters most.
-    const deep = queries.filter((f, i) => !isFormat(f) && pages[i] && pages[i].total > pages[i].items.length).slice(0, LIMITS.deepQueries);
-    const more = await Promise.all(deep.map((f) => sources.browse(f, (memory.totals()[f] ?? 0) <= SMALL_TAG ? 'rating' : 'popular_all_time').catch(() => null)));
-    deep.forEach((f, i) => addPage(f, more[i]));
+    const whole = (f: string) => {
+      const i = queries.indexOf(f);
+      return !pages[i] || pages[i].total <= pages[i].items.length;
+    };
+    const deep = queries.filter((f) => !isFormat(f) && !whole(f)).slice(0, LIMITS.deepQueries);
+    const sorts = new Map(deep.map((f): [string, BrowseSort] => [f, (memory.totals()[f] ?? 0) <= SMALL_TAG ? 'rating' : 'popular_all_time']));
+    // Discoveries: the best rated of the telling tags, which the popular lists miss. Broad genres are left out: their
+    // best rated are series with a handful of votes.
+    const gems = queries
+      .filter((f) => !isFormat(f) && !whole(f) && sorts.get(f) !== 'rating' && (memory.totals()[f] ?? Infinity) <= DISCOVERY_TAG)
+      .slice(0, LIMITS.discoveryQueries);
+    const asked: [string, BrowseSort][] = [...sorts, ...gems.map((f): [string, BrowseSort] => [f, 'rating'])];
+    const more = await Promise.all(asked.map(([f, sort]) => sources.browse(f, sort).catch(() => null)));
+    asked.forEach(([f], i) => {
+      const page = more[i];
+      // The best rated of a tag for discoveries start with series read by a handful of people.
+      addPage(f, page && i >= sorts.size ? { ...page, items: page.items.filter((m) => (m.popularity ?? 0) >= DISCOVERY_MIN_VIEWS) } : page, i >= sorts.size);
+    });
   };
 
   const fromExternal = async () => {
@@ -216,6 +247,7 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
       const e = slug ? pool.get(slug) : undefined;
       if (!e) return;
       answered = true;
+      e.cand.discoveryOnly = false;
       e.cand.external = Math.max(e.cand.external ?? 0, strength);
       e.cand.externalScore = rec.score;
       e.cand.externalPopularity = rec.popularity;
@@ -227,6 +259,7 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
     const e = pool.get(card.slug);
     if (!e) continue;
     answered = true;
+    e.cand.discoveryOnly = false;
     pool.addCard(e, card);
     e.cand.sitePicks = card.recommended ?? 1;
   }
@@ -234,11 +267,12 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
 
   const rank = () => {
     const shown = new Map(pool.shown().map((e) => [e.cand.slug, e]));
-    return rankCandidates(
+    const ranked = rankCandidates(
       [...shown.values()].map((e) => e.cand),
       req.profile,
       memory.totals(),
-    ).map((s) => shown.get(s.slug)!);
+    );
+    return withDiscoveries(ranked, req.limit, Math.min(LIMITS.discoveries, Math.floor(req.limit / 3))).map((s) => shown.get(s.slug)!);
   };
 
   // The best candidates deserve a look at their page: real number of votes and all their tags.
@@ -248,10 +282,34 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
     req.profile,
     memory.totals(),
   );
-  const wanted = firstPass
-    .map((s) => pool.entries.get(s.slug)!)
-    .filter((e) => !e.complete)
-    .slice(0, LIMITS.details);
+  const slots = Math.min(LIMITS.discoveries, Math.floor(req.limit / 3));
+  const incomplete = (slugs: string[], max: number) =>
+    slugs
+      .map((slug) => pool.entries.get(slug)!)
+      .filter((e) => !e.complete)
+      .slice(0, max);
+  const best = incomplete(
+    firstPass.filter((s) => !s.discoveryOnly).map((s) => s.slug),
+    LIMITS.details,
+  );
+  // Possible discoveries too: their real votes and tags decide whether they are good and close enough.
+  const chosen = new Set(best.map((e) => e.cand.slug));
+  const main = usualPicks(firstPass, req.limit, slots);
+  const inMain = new Set(main.map((s) => s.slug));
+  const discoveries = incomplete(
+    findDiscoveries(
+      main,
+      firstPass.filter((s) => !inMain.has(s.slug)),
+      slots ? LIMITS.discoveryDetails : 0,
+      true,
+    )
+      .map((s) => s.slug)
+      .filter((slug) => !chosen.has(slug)),
+    LIMITS.discoveryDetails,
+  );
+  // What they reveal is only used to choose the discoveries: the usual picks stay those of a list without them.
+  for (const e of discoveries) e.cand.discoveryOnly = true;
+  const wanted = [...best, ...discoveries];
   await Promise.all(
     wanted.map((e) =>
       sources
@@ -264,9 +322,7 @@ async function recommend(ctx: Context, req: Request): Promise<MangaCard[]> {
     ),
   );
 
-  return rank()
-    .slice(0, req.limit)
-    .map((e) => ({ ...e.card!, rating: e.cand.rating ?? e.card!.rating }));
+  return rank().map((e) => ({ ...e.card!, rating: e.cand.rating ?? e.card!.rating }));
 }
 
 /** AniList entries of the series: from memory, and in one request for the others. Fails silently: unknown stays unknown. */

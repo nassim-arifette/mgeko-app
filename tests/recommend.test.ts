@@ -19,7 +19,10 @@ import {
   seriesWeight,
   tasteProfile,
   weightedRating,
+  findDiscoveries,
+  withDiscoveries,
   PRIOR_RATING,
+  type Scored,
 } from '../src/recommend/score';
 
 describe('site recommendations', () => {
@@ -167,6 +170,57 @@ describe('ranking', () => {
     const plain = scoreCandidate(base, { action: 1 }, {});
     expect(scoreCandidate({ ...base, external: 0.9 }, { action: 1 }, {}).score).toBeGreaterThan(plain.score);
     expect(scoreCandidate({ ...base, sitePicks: 3 }, { action: 1 }, {}).score).toBeGreaterThan(plain.score);
+  });
+});
+
+describe('discoveries', () => {
+  const series = (slug: string, score: number, more: Partial<Scored> = {}): Scored => ({
+    slug,
+    score,
+    relevance: 0.6,
+    closeness: 0.6,
+    stars: 4.3,
+    views: 5_000_000,
+    votes: 200,
+    ...more,
+  });
+  const popular = Array.from({ length: 6 }, (_, i) => series(`top${i}`, 10 - i));
+  const gem = series('gem', 1, { stars: 4.6, views: 600_000, votes: 40 });
+
+  it('ends the list with less known series that are close and well rated', () => {
+    const ranked = [...popular, series('next', 3), series('next2', 2.5), gem];
+    const list = withDiscoveries(ranked, 6, 2).map((s) => s.slug);
+    expect(list).toEqual(['top0', 'top1', 'top2', 'top3', 'top4', 'gem']);
+  });
+
+  it('leaves out the poorly rated, the far and the famous', () => {
+    const ranked = [
+      ...popular,
+      series('poor', 2, { stars: 3.9, views: 600_000 }),
+      series('far', 2, { stars: 4.6, views: 600_000, closeness: 0.1 }),
+      series('famous', 2, { stars: 4.6 }),
+      series('next', 1.5),
+    ];
+    const list = withDiscoveries(ranked, 6, 2).map((s) => s.slug);
+    expect(list).toEqual(['top0', 'top1', 'top2', 'top3', 'top4', 'top5']);
+  });
+
+  it('compares with the votes when the views are not known', () => {
+    const quiet = series('quiet', 1, { stars: 4.5, views: undefined, votes: 30 });
+    const list = withDiscoveries([...popular, quiet], 6, 1).map((s) => s.slug);
+    expect(list.at(-1)).toBe('quiet');
+  });
+
+  it('keeps what was only found for discoveries out of the usual places', () => {
+    const extra = series('extra', 20, { discoveryOnly: true });
+    expect(withDiscoveries([extra, ...popular], 6, 1).map((s) => s.slug)).toEqual(['top0', 'top1', 'top2', 'top3', 'top4', 'top5']);
+    expect(withDiscoveries([{ ...extra, stars: 4.6, views: 600_000 }, ...popular], 6, 1).at(-1)?.slug).toBe('extra');
+  });
+
+  it('may check a high shown rating whose votes are not known yet', () => {
+    const unchecked = series('unchecked', 1, { stars: 4, rating: 4.8, views: 700_000, votes: undefined });
+    expect(withDiscoveries([...popular, unchecked], 6, 1).at(-1)?.slug).toBe('top5');
+    expect(findDiscoveries(popular, [unchecked], 1, true).map((s) => s.slug)).toEqual(['unchecked']);
   });
 });
 

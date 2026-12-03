@@ -5,6 +5,7 @@
  *   again, before and now (with --grid, for many sizes of the AniList lookup).
  * --similar: counts how many series of the same sample library each "Similar" list contains.
  * --coverage: how many AniList recommendations can be found on the site.
+ * --positions: rating, votes and views of the series shown, by position.
  * Responses are kept in .cache/recommend-eval/ so a second run asks nothing again; delete the folder for fresh data.
  */
 import { createHash } from 'node:crypto';
@@ -16,6 +17,7 @@ import { JSDOM } from 'jsdom';
 const { browseQuery, parseBrowse, parseManga, parseRecommendations, parseSuggest, GENRES } = await import('../src/api');
 const { buildQuery, parseLookup, seedNames } = await import('../src/recommend/anilist');
 const engine = await import('../src/recommend/engine');
+const { weightedRating } = await import('../src/recommend/score');
 const { pickSuggestion } = engine;
 type MangaCard = import('../src/api').MangaCard;
 type Memory = import('../src/recommend/engine').Memory;
@@ -444,7 +446,8 @@ async function similarCheck() {
       for (const c of configs) {
         Object.assign(engine.LIMITS, base, c.limits);
         externalOn = c.external;
-        const list = await engine.similar(context(), { slug, id: d.id, title, alt, genres: d.genres }, N);
+        // As many as the app shows, so the last places kept for discoveries stay out of the top 12.
+        const list = (await engine.similar(context(), { slug, id: d.id, title, alt, genres: d.genres }, SHOWN)).slice(0, N);
         const t = total.get(c.name)!;
         t.hits += list.filter((m) => m.slug !== slug && slugs.includes(m.slug)).length;
         t.lists++;
@@ -457,6 +460,57 @@ async function similarCheck() {
   for (const [name, t] of total) console.log(`| ${name} | ${t.hits} | ${t.lists} | ${(t.stars / t.lists).toFixed(2)} |`);
 }
 
-const mode = process.argv.find((a) => ['--holdout', '--coverage', '--similar'].includes(a));
-await (mode === '--holdout' ? holdout() : mode === '--coverage' ? coverage() : mode === '--similar' ? similarCheck() : report());
+/** Rating, votes and views by position in the 18 series the app shows, for "For you" of each sample library and "Similar" of its series. */
+async function positions() {
+  const buckets = [
+    [0, 6],
+    [6, 12],
+    [12, 18],
+  ];
+  const rows = new Map<string, { rating: number[]; votes: number[]; views: number[]; picked: number }[]>();
+  const add = async (kind: string, list: MangaCard[]) => {
+    const r = rows.get(kind) ?? buckets.map(() => ({ rating: [] as number[], votes: [] as number[], views: [] as number[], picked: 0 }));
+    rows.set(kind, r);
+    for (const [i, m] of list.slice(0, SHOWN).entries()) {
+      const b = r[buckets.findIndex(([a, z]) => i >= a && i < z)];
+      const d = await detail(m.slug).catch(() => null);
+      if (d?.rating != null) b.rating.push(weightedRating({ rating: d.rating, votes: d.ratingCount ?? undefined, views: m.popularity }));
+      if (d?.ratingCount != null) b.votes.push(d.ratingCount);
+      if (m.popularity != null) b.views.push(m.popularity);
+    }
+  };
+  const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : NaN);
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+  for (const titles of Object.values(PERSONAS)) {
+    const slugs = [...new Set((await Promise.all(titles.map(resolve))).filter((s): s is string => !!s))];
+    const library = await Promise.all(
+      slugs.map(async (slug) => {
+        const d = await detail(slug);
+        const [title, ...alt] = seedNames(d.title, d.altTitle);
+        return { slug, title, alt, genres: d.genres, id: d.id, bookmarked: true, read: 30 };
+      }),
+    );
+    const mine = await engine.forYou(context(), library, new Set(slugs), SHOWN);
+    await add('For you', mine);
+    for (const [i, m] of mine.entries()) {
+      const d = await detail(m.slug).catch(() => null);
+      console.log(`${i + 1}. ${m.title} (${d?.rating ?? '?'}, ${d?.ratingCount ?? '?'} votes, ${m.popularity ? `${Math.round(m.popularity / 1000)}k views` : '? views'})`);
+    }
+    console.log('');
+    for (const e of library.slice(0, 8)) await add('Similar', await engine.similar(context(), e, SHOWN));
+  }
+  console.log(`\n| List | Positions | Mean rating weighted by votes | Median votes | Median all-time views | Weighted 4.4+ |\n| --- | --- | --- | --- | --- | --- |`);
+  for (const [kind, r] of rows)
+    r.forEach((b, i) =>
+      console.log(
+        `| ${kind} | ${buckets[i][0] + 1}-${buckets[i][1]} | ${mean(b.rating).toFixed(2)} | ${median(b.votes)} | ${b.views.length ? median(b.views).toLocaleString('en') : '?'} (${b.views.length} known) | ${b.rating.filter((x) => x >= 4.4).length} of ${b.rating.length} |`,
+      ),
+    );
+}
+
+/** Series the app shows in a list. */
+const SHOWN = 18;
+
+const mode = process.argv.find((a) => ['--holdout', '--coverage', '--similar', '--positions'].includes(a));
+await (mode === '--holdout' ? holdout() : mode === '--coverage' ? coverage() : mode === '--similar' ? similarCheck() : mode === '--positions' ? positions() : report());
 console.log(`\n${requests} requests sent (the rest came from ${DIR}).`);
