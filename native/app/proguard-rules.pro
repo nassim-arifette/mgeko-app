@@ -1,0 +1,3 @@
+-keepattributes *Annotation*, InnerClasses
+-dontwarn org.jspecify.annotations.**
+-dontwarn org.jsoup.**
