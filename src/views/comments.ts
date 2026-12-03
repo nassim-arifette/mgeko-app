@@ -10,10 +10,6 @@ const SORTS: [CommentSort, string][] = [
 ];
 let sort: CommentSort = 'top';
 
-export function commentsHref(location: string, title: string) {
-  return `#/comments/${encodeURIComponent(location)}?title=${encodeURIComponent(title)}`;
-}
-
 function commentHtml(c: Comment, reply = false): string {
   const body = c.spoiler
     ? `<div class="cm-body spoiler" data-spoiler><div>${c.html}</div><span>Spoiler · tap to reveal</span></div>`

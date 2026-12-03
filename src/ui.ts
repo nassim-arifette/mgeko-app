@@ -94,16 +94,48 @@ export function toast(msg: string) {
   toastTimer = window.setTimeout(() => el!.classList.remove('show'), 2400);
 }
 
-export function timeAgo(ts: number): string {
-  const s = Math.round((Date.now() - ts) / 1000);
-  if (s < 60) return 'just now';
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  const d = Math.round(h / 24);
-  if (d < 30) return `${d} d ago`;
-  return new Date(ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+/** Compact relative time for an epoch-ms timestamp: "12min ago", "21h ago", "2d ago", "5mo ago", "1y ago" ('' when unknown). */
+export function timeAgo(at?: number): string {
+  if (!at) return '';
+  const m = Math.max(0, (Date.now() - at) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${Math.round(m)}min ago`;
+  if (m < 1440) return `${Math.round(m / 60)}h ago`;
+  if (m < 43200) return `${Math.round(m / 1440)}d ago`;
+  if (m < 525600) return `${Math.round(m / 43200)}mo ago`;
+  return `${Math.round(m / 525600)}y ago`;
+}
+
+/**
+ * Makes `container` show `items` (key + HTML of one element each) in order, touching only what changed:
+ * elements whose HTML is unchanged are kept (and moved if needed), the others are replaced, stale ones removed.
+ */
+export function syncKeyed(container: HTMLElement, items: (readonly [key: string, html: string])[]) {
+  const old = new Map<string, HTMLElement & { _html?: string }>();
+  for (const c of [...container.children] as HTMLElement[]) {
+    if (c.dataset.key !== undefined) old.set(c.dataset.key, c);
+    else c.remove();
+  }
+  let at = container.firstElementChild;
+  for (const [key, html] of items) {
+    let node = old.get(key);
+    old.delete(key);
+    if (!node || node._html !== html) {
+      const t = document.createElement('template');
+      t.innerHTML = html.trim();
+      const fresh = t.content.firstElementChild as HTMLElement & { _html?: string };
+      fresh.dataset.key = key;
+      fresh._html = html;
+      if (node) {
+        if (at === node) at = fresh;
+        node.replaceWith(fresh);
+      }
+      node = fresh;
+    }
+    if (node === at) at = at.nextElementSibling;
+    else container.insertBefore(node, at);
+  }
+  for (const n of old.values()) n.remove();
 }
 
 /** Shortens the site's relative dates ("1 week, 1 day") to "1 week ago". */
