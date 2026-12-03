@@ -183,15 +183,11 @@ h4 {
   flex: 1;
 }
 .logo {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 36px;
+  height: 36px;
   background: var(--grad);
-  display: grid;
-  place-items: center;
-  font-weight: 900;
-  font-size: 18px;
-  box-shadow: 0 6px 18px rgba(255, 79, 121, 0.35);
+  -webkit-mask: url('/mark.svg') center / contain no-repeat;
+  mask: url('/mark.svg') center / contain no-repeat;
 }
 .icon-btn {
   width: 42px;

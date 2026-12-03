@@ -18,7 +18,7 @@ export function homeView({ el }: Ctx) {
   const hist = history().slice(0, 12);
   el.innerHTML = `
     <header class="topbar home-top">
-      <div class="brand"><span class="logo">M</span><span>Mgeko</span></div>
+      <div class="brand"><span class="logo"></span><span>Mgeko</span></div>
       <div class="row-btns">
         ${s.loggedIn ? `<a class="icon-btn" id="bell" href="#/notifications" aria-label="Notifications">${icon('bell')}</a>` : ''}
         <a class="icon-btn avatar ${s.loggedIn ? 'on' : ''}" href="#/account" aria-label="Settings">${
