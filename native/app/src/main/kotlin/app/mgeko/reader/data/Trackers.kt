@@ -33,7 +33,8 @@ data class TrackerLink(val title: String = "", val malId: Long? = null)
 
 data class ListRow(val malId: Long, val title: String, val progress: Int)
 
-data class ListExport(val xml: String, val exported: Int, val missing: List<String>)
+/** `missing`: slug and title of the series without a certain match. */
+data class ListExport(val xml: String, val exported: Int, val missing: List<Pair<String, String>>)
 
 object TrackerText {
     /** Lower case, without accents, apostrophes or punctuation. */
@@ -146,11 +147,17 @@ class Trackers(private val db: Db, private val site: SiteApi, private val client
         }
     }
 
+    /** Sets by hand the series a bookmarked one is in the list file. */
+    suspend fun setLink(slug: String, match: TrackerMatch) {
+        links[slug] = TrackerLink(match.title, match.malId)
+        withContext(Dispatchers.IO) { file.writeText(json.encodeToString(links.toMap())) }
+    }
+
     /** The MyAnimeList list file (AniList and Kitsu import it too) with the highest chapter read of each bookmarked series. */
     suspend fun exportList(onProgress: (Int, Int) -> Unit = { _, _ -> }): ListExport {
         val read = db.library().all().mapNotNull { e -> TrackerText.progress(db.read().of(e.slug)).takeIf { it > 0 }?.let { e to it } }
         val rows = mutableListOf<ListRow>()
-        val missing = mutableListOf<String>()
+        val missing = mutableListOf<Pair<String, String>>()
         read.forEachIndexed { i, (entry, progress) ->
             onProgress(i, read.size)
             val link = links[entry.slug] ?: run {
@@ -160,7 +167,7 @@ class Trackers(private val db: Db, private val site: SiteApi, private val client
                 delay(700)
                 TrackerLink(found?.title ?: "", found?.malId).also { links[entry.slug] = it }
             }
-            if (link.malId != null) rows += ListRow(link.malId, link.title.ifEmpty { entry.title }, progress) else missing += entry.title
+            if (link.malId != null) rows += ListRow(link.malId, link.title.ifEmpty { entry.title }, progress) else missing += entry.slug to entry.title
         }
         withContext(Dispatchers.IO) { file.writeText(json.encodeToString(links.toMap())) }
         lastXml = TrackerText.malXml(rows)

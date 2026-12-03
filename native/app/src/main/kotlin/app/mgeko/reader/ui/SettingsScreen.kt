@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
@@ -101,7 +102,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
     }
     var profile by remember { mutableStateOf<app.mgeko.reader.site.Profile?>(null) }
     var trackNote by rememberSaveable { mutableStateOf("") }
-    var unmatched by rememberSaveable { mutableStateOf("") }
+    var unmatched by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) run {
             val text = backup.export()
@@ -258,7 +259,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                         trackNote = e.message ?: "Could not reach AniList."
                         return@run ""
                     }
-                    unmatched = r.missing.joinToString(", ")
+                    unmatched = r.missing
                     trackNote = if (r.exported == 0) "No read series could be matched." else {
                         listSaver.launch("mgeko-list.xml")
                         "${r.exported} series in the file" + if (r.missing.isEmpty()) "." else ", ${r.missing.size} not found."
@@ -267,15 +268,14 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                 }
             }) { Text("Export a list file") }
             if (trackNote.isNotEmpty()) Text(trackNote, style = MaterialTheme.typography.bodySmall)
-            if (unmatched.isNotEmpty()) Text("Not found: $unmatched", style = MaterialTheme.typography.bodySmall)
-            TrackerAccounts(app, busy, ::run)
+            TrackerAccounts(app, busy, ::run, unmatched.map { Triple(it.first, it.second, FILE) }) { slug -> unmatched = unmatched.filter { it.first != slug } }
         }
     }
 }
 
 /** Direct sync: one row per service to connect or disconnect an account, and a button to send the progress now. */
 @Composable
-private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String) -> Unit) {
+private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String) -> Unit, fileMissing: List<Triple<String, String, String>>, onFileLinked: (String) -> Unit) {
     val sync = app.trackerSync
     val state by sync.state.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -303,6 +303,62 @@ private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String)
             }
         }) { Text("Sync now") }
         (progress.ifEmpty { result }).let { if (it.isNotEmpty()) Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+    var missing by remember { mutableStateOf(emptyList<Triple<String, String, String>>()) }
+    LaunchedEffect(state.links, state.accounts) { missing = sync.unmatched() }
+    var linking by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    val toLink = fileMissing + missing
+    if (toLink.isNotEmpty()) {
+        Text("To link by hand", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        for (m in toLink) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(m.second, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(if (m.third == FILE) "List file" else TrackerSync.NAMES.getValue(m.third), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { linking = m }) { Text("Link") }
+            }
+        }
+    }
+    linking?.let { (slug, title, service) ->
+        var query by remember(slug, service) { mutableStateOf(title) }
+        var results by remember(slug, service) { mutableStateOf<List<app.mgeko.reader.data.TrackerMatch>?>(null) }
+        var error by remember(slug, service) { mutableStateOf("") }
+        LaunchedEffect(query) {
+            kotlinx.coroutines.delay(600)
+            if (query.isBlank()) return@LaunchedEffect
+            error = ""
+            // The list file needs MyAnimeList ids, which AniList's public search gives.
+            results = try { sync.search(if (service == FILE) TrackerSync.ANILIST else service, query.trim()) } catch (e: java.io.IOException) { error = errorText(e); emptyList() }
+        }
+        AlertDialog(
+            onDismissRequest = { linking = null },
+            title = { Text(title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true)
+                    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    if (results?.isEmpty() == true && error.isEmpty()) Text("Nothing found.", style = MaterialTheme.typography.bodySmall)
+                    for (m in results.orEmpty().take(6)) {
+                        val usable = service != FILE || m.malId != null
+                        TextButton(enabled = usable, onClick = {
+                            run {
+                                if (service == FILE) { app.trackers.setLink(slug, m); onFileLinked(slug) } else sync.setLink(slug, service, m.id.toString())
+                                linking = null
+                                ""
+                            }
+                        }) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(m.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                (if (usable) m.alt.firstOrNull() else "No MyAnimeList page")?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { linking = null }) { Text("Close") } },
+        )
     }
     dialog?.let { id ->
         val name = TrackerSync.NAMES.getValue(id)
@@ -350,3 +406,5 @@ private fun TrackerAccounts(app: App, busy: Boolean, run: (suspend () -> String)
         )
     }
 }
+
+private const val FILE = "file"

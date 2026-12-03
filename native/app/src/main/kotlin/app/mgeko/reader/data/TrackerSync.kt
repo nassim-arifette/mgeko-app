@@ -225,7 +225,18 @@ class TrackerSync(private val db: Db, private val site: SiteApi, private val cli
 
     // The three services behind the same three operations
 
-    private suspend fun search(id: String, q: String): List<TrackerMatch> = when (id) {
+    /** Sets by hand the series a bookmarked one is on a service; "" forgets it. */
+    fun setLink(slug: String, id: String, series: String) = update { s ->
+        s.copy(links = s.links + (slug to (s.links[slug].orEmpty() + (id to series))), pushed = s.pushed + (slug to (s.pushed[slug].orEmpty() - id)))
+    }
+
+    /** Bookmarked series that were looked for on a connected service and not found: slug, title, service. */
+    suspend fun unmatched(): List<Triple<String, String, String>> {
+        val s = _state.value
+        return db.library().all().flatMap { e -> ORDER.filter { it in s.accounts && s.links[e.slug]?.get(it) == "" }.map { Triple(e.slug, e.title, it) } }
+    }
+
+    suspend fun search(id: String, q: String): List<TrackerMatch> = when (id) {
         ANILIST -> TrackerText.parseSearch(
             buildJsonObject {
                 put("data", gql("query(\$s:String){Page(perPage:10){media(search:\$s,type:MANGA){id idMal title{romaji english native} synonyms}}}", buildJsonObject { put("s", q) }, null) ?: JsonNull)
