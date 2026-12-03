@@ -137,7 +137,7 @@ class ReaderActivity : ComponentActivity() {
         nextBig = label("Next chapter ›") { chapter?.next?.let(::switchTo) }.apply {
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(40, 24, 40, 24)
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFF4D8D.toInt()); cornerRadius = 80f }
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFFF4F79.toInt(), 0xFF8B5CFF.toInt())).apply { cornerRadius = 40f }
         }
         endPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -353,7 +353,7 @@ class ReaderActivity : ComponentActivity() {
         val c = chapter ?: return
         slider.max = c.pages.size - 1
         if (slider.progress != p) slider.progress = p
-        counter.text = "${p + 1} / ${c.pages.size}"
+        counter.text = "${p + 1}/${c.pages.size}"
         adapter.preload(p)
         if (p >= c.pages.size - 2 && finished != c.id) {
             finished = c.id

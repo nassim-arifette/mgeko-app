@@ -136,12 +136,23 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         var downloadMenu by remember { mutableStateOf(false) }
         var chapterMenu by remember { mutableStateOf<Chapter?>(null) }
         if (tracking) TrackingDialog(app, d.slug, d.title) { tracking = false }
+        var bigBatch by remember { mutableStateOf<List<Chapter>?>(null) }
+        val start = { list: List<Chapter> ->
+            scope.launch { app.downloads.enqueue(d, list.map { it.id }) }
+            toast("Downloading ${list.size} chapter${if (list.size == 1) "" else "s"}")
+        }
+        // A large batch can take gigabytes, so it is confirmed first.
         val enqueue = { list: List<Chapter> ->
-            if (list.isEmpty()) toast("Nothing to download")
-            else {
-                scope.launch { app.downloads.enqueue(d, list.map { it.id }) }
-                toast("Downloading ${list.size} chapter${if (list.size == 1) "" else "s"}")
-            }
+            if (list.isEmpty()) toast("Nothing to download") else if (list.size > 20) bigBatch = list else start(list)
+        }
+        bigBatch?.let { list ->
+            AlertDialog(
+                onDismissRequest = { bigBatch = null },
+                title = { Text("Download ${list.size} chapters?") },
+                text = { Text("This can take a lot of storage and data.") },
+                confirmButton = { TextButton({ bigBatch = null; start(list) }) { Text("Download") } },
+                dismissButton = { TextButton({ bigBatch = null }) { Text("Cancel") } },
+            )
         }
         if (downloadMenu) {
             val oldest = d.chapters.asReversed()
@@ -198,9 +209,15 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
             }
             item {
                 Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { target?.let { (c, page, _) -> onRead(c.id, page, d.cover) } }, enabled = target != null, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.weight(1f).height(46.dp)) {
-                        Icon(Icons.Outlined.PlayArrow, null, Modifier.size(20.dp))
-                        Text(target?.third ?: "No chapters", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+                    // The main action carries the app's pink-to-purple gradient, as the logo does.
+                    Row(
+                        Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(14.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFFFF4F79), Color(0xFF8B5CFF))))
+                            .clickable(enabled = target != null) { target?.let { (c, page, _) -> onRead(c.id, page, d.cover) } }.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, null, Modifier.size(20.dp), tint = Color.White)
+                        Text(target?.third ?: "No chapters", color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
                     }
                     FilledTonalIconButton({
                         scope.launch { app.repo.setFavorite(d, !favorite) }

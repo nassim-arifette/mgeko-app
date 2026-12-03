@@ -178,6 +178,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             var mail by remember(p) { mutableStateOf(p.email) }
             var display by remember(p) { mutableStateOf(p.commentName ?: "") }
             var newPass by remember(p) { mutableStateOf("") }
+            var again by remember(p) { mutableStateOf("") }
             var picture by remember(p) { mutableStateOf(p.avatar) }
             val context = androidx.compose.ui.platform.LocalContext.current
             val pickPicture = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -203,11 +204,13 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                         if (p.commentName != null) OutlinedTextField(display, { display = it }, label = { Text("Name shown on comments") }, singleLine = true)
                         OutlinedTextField(mail, { mail = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                         OutlinedTextField(newPass, { newPass = it }, label = { Text("New password (optional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                        if (newPass.isNotEmpty()) OutlinedTextField(again, { again = it }, label = { Text("Confirm new password") }, singleLine = true, isError = again.isNotEmpty() && again != newPass, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                     }
                 },
                 confirmButton = {
                     TextButton(enabled = !busy, onClick = {
                         run {
+                            if (newPass.isNotEmpty() && again != newPass) throw IllegalStateException("The two passwords do not match.")
                             if (p.commentName != null && display.trim() != p.commentName && display.isNotBlank()) app.site.changeCommentName(display.trim())
                             if (mail.trim() != p.email || newPass.isNotEmpty()) app.site.updateAccount(mail.trim(), newPass)
                             profile = null
@@ -234,6 +237,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             if (v && Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
             else { set { it.copy(notifyNewChapters = v) }; ChapterCheckWorker.schedule(app, v) }
         }
+        Text("Checked about every 3 hours, when the phone is online.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
         Toggle("Check for updates at launch", s.autoUpdate) { v -> set { it.copy(autoUpdate = v) } }
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Version ${BuildConfig.VERSION_NAME}", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)

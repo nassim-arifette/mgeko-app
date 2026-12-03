@@ -1,5 +1,10 @@
 package app.mgeko.reader.ui
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
@@ -128,7 +133,14 @@ fun HomeScreen(
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground), null, Modifier.width(36.dp).graphicsLayer(scaleX = 1.7f, scaleY = 1.7f))
                         Text("Mgeko", Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.Bold, fontSize = 22.sp)
-                        if (user != null) androidx.compose.material3.IconButton(onNotifications) { androidx.compose.material3.Icon(Icons.Outlined.Notifications, "Notifications") }
+                        if (user != null) {
+                            // A dot on the bell when the account has notifications not read yet.
+                            var unread by remember { mutableStateOf(false) }
+                            LaunchedEffect(user) { unread = runCatching { app.comments.notifications(1).first.any { !it.read } }.getOrDefault(false) }
+                            androidx.compose.material3.IconButton({ unread = false; onNotifications() }) {
+                                androidx.compose.material3.BadgedBox({ if (unread) androidx.compose.material3.Badge() }) { androidx.compose.material3.Icon(Icons.Outlined.Notifications, "Notifications") }
+                            }
+                        }
                         androidx.compose.material3.IconButton(onSettings) {
                             val account by app.profile.collectAsState()
                             if (user != null) Avatar(account?.avatar.orEmpty(), account?.commentName ?: user!!, 30) else androidx.compose.material3.Icon(Icons.Outlined.AccountCircle, "Settings")
@@ -342,7 +354,13 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
     LaunchedEffect(Unit) { if (System.currentTimeMillis() - app.libraryRefreshedAt > 5 * 60_000L) refresh() }
     PullToRefreshBox(refreshing, { scope.launch { refresh() } }) {
         Column(Modifier.fillMaxSize()) {
-            OutlinedTextField(query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.weight(1f),
+                    trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, "Clear search") } },
+                )
+                IconButton({ scope.launch { refresh() } }, enabled = !refreshing) { Icon(Icons.Outlined.Refresh, "Check for new chapters") }
+            }
             if (entries.isEmpty()) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !importing, onClick = {
                     if (user == null) onSettings() else scope.launch {
@@ -403,29 +421,56 @@ fun HistoryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
 fun DownloadsScreen(app: App, onRead: (String, Int, String) -> Unit) {
     val all by app.db.downloads().watch().collectAsState(emptyList())
     val scope = rememberCoroutineScope()
-    val groups = remember(all) { all.groupBy { it.mangaSlug }.values.toList() }
+    val pending = remember(all) { all.filter { it.state != Download.STATE_DONE } }
+    val groups = remember(all) { all.filter { it.state == Download.STATE_DONE }.groupBy { it.mangaSlug }.values.toList() }
+    var confirm by remember { mutableStateOf<List<Download>?>(null) }
+    confirm?.let { list ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Delete ${list.size} chapter${if (list.size == 1) "" else "s"}?") },
+            text = { Text("${list[0].mangaTitle} · ${list.sumOf { it.bytes } / 1_048_576} MB") },
+            confirmButton = { TextButton({ confirm = null; scope.launch { for (d in list) app.downloads.remove(d.chapterId) } }) { Text("Delete") } },
+            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
+        )
+    }
+    val head: @Composable (String, String?, (() -> Unit)?) -> Unit = { title, action, run ->
+        Row(Modifier.padding(start = 14.dp, top = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+            if (action != null && run != null) TextButton(run) { Text(action) }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize()) {
-        if (all.any { it.state == Download.STATE_FAILED }) item {
-            Text("Retry failed downloads", color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { scope.launch { app.downloads.retry() } }.padding(16.dp))
+        if (pending.isNotEmpty()) {
+            item(key = "pending") { val failed = pending.any { it.state == Download.STATE_FAILED }
+                head("In progress · ${pending.size}", if (failed) "Retry failed" else "Cancel all") {
+                    scope.launch { if (failed) app.downloads.retry() else pending.forEach { app.downloads.remove(it.chapterId) } }
+                } }
+            items(pending, key = { it.chapterId }) { d ->
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        Text("${d.mangaTitle} · ${d.name}", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                        if (d.state == Download.STATE_RUNNING && d.pageCount > 0) androidx.compose.material3.LinearProgressIndicator({ d.donePages.toFloat() / d.pageCount }, Modifier.fillMaxWidth().padding(top = 6.dp))
+                        Text(
+                            when (d.state) {
+                                Download.STATE_FAILED -> d.error ?: "Failed"
+                                Download.STATE_RUNNING -> if (d.pageCount > 0) "${d.donePages} / ${d.pageCount} pages" else "Starting…"
+                                else -> "Queued"
+                            },
+                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (d.state == Download.STATE_FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton({ scope.launch { app.downloads.remove(d.chapterId) } }) { Icon(Icons.Outlined.Close, "Cancel") }
+                }
+            }
         }
         for (g in groups) {
-            item(key = "h-" + g[0].mangaSlug) {
-                Text("${g[0].mangaTitle} · ${g.sumOf { it.bytes } / 1_048_576} MB", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 4.dp))
-            }
+            item(key = "h-" + g[0].mangaSlug) { head(g[0].mangaTitle, "Delete all · ${g.sumOf { it.bytes } / 1_048_576} MB") { confirm = g } }
             items(g, key = { it.chapterId }) { d ->
-                val done = d.state == Download.STATE_DONE
-                Row(Modifier.fillMaxWidth().clickable(enabled = done) { onRead(d.chapterId, 0, d.cover) }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { onRead(d.chapterId, 0, d.cover) }.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(d.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        when (d.state) {
-                            Download.STATE_DONE -> "${d.pageCount} pages"
-                            Download.STATE_FAILED -> d.error ?: "Failed"
-                            Download.STATE_RUNNING -> "${d.donePages}/${d.pageCount}"
-                            else -> "Queued"
-                        },
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                    )
-                    Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 14.dp).clickable { scope.launch { app.downloads.remove(d.chapterId) } })
+                    Text("${d.pageCount} pages", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton({ scope.launch { app.downloads.remove(d.chapterId) } }) { Icon(Icons.Outlined.DeleteOutline, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         }
