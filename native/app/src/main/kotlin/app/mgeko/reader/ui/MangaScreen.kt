@@ -59,7 +59,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         state = try {
             Load.Ok(app.site.manga(slug, fresh = attempt > 0).also { app.repo.seen(it) })
         } catch (e: Exception) {
-            if (state is Load.Ok) state else Load.Failed(e.message ?: "Could not load the series.")
+            if (state is Load.Ok) state else Load.Failed(errorText(e, "Could not load the series."))
         }
         refreshing = false
     }

@@ -97,3 +97,9 @@ fun timeAgo(at: Long, now: Long = System.currentTimeMillis()): String {
         else -> "${m / 525_600}y ago"
     }
 }
+
+/** A sentence for the user: network failures read the same everywhere instead of showing the resolver's text. */
+fun errorText(e: Throwable, fallback: String = "Something went wrong."): String = when (e) {
+    is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException -> "No connection. Saved chapters stay readable."
+    else -> e.message ?: fallback
+}

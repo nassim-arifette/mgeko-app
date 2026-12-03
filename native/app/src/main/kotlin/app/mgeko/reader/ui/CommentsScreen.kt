@@ -76,7 +76,7 @@ fun CommentsScreen(app: App, location: String) {
             try {
                 block()
             } catch (e: Exception) {
-                note = e.message ?: "Something went wrong."
+                note = errorText(e)
             }
             busy = false
         }
@@ -90,7 +90,7 @@ fun CommentsScreen(app: App, location: String) {
             lastPage = r.lastPage
             Load.Ok(Unit)
         } catch (e: Exception) {
-            Load.Failed(e.message ?: "Could not load the comments.")
+            Load.Failed(errorText(e, "Could not load the comments."))
         }
     }
 

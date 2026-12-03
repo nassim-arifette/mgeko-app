@@ -47,7 +47,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private fun message(e: Throwable) = e.message ?: "Something went wrong."
+private fun message(e: Throwable) = errorText(e)
 
 @Composable
 private fun Section(title: String) = Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(start = 12.dp, top = 18.dp, bottom = 8.dp))

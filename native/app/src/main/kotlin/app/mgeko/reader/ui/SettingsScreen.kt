@@ -85,7 +85,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         if (busy) return
         busy = true
         scope.launch {
-            note = try { block() } catch (e: Exception) { e.message ?: "Something went wrong." }
+            note = try { block() } catch (e: Exception) { errorText(e) }
             busy = false
         }
     }
