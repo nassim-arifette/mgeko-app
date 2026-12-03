@@ -1,8 +1,11 @@
+import { handleAuthUrl, startTrackerSync } from './trackers';
+import { trackersView } from './views/trackers';
 import './style.css';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { initHttpCache, native } from './http';
 import { logError } from './log';
+import { toast } from './ui';
 import { initDownloads } from './downloads';
 import { hydrate } from './store';
 import { route, start, isRoot, navigate } from './router';
@@ -31,6 +34,7 @@ route('/notifications', notificationsView, { refresh: 'reload' });
 route('/history', historyView, { tab: 'history' });
 route('/downloads', downloadsView, { tab: 'downloads' });
 route('/account', accountView);
+route('/trackers', trackersView);
 
 if (native) {
   StatusBar.setStyle({ style: Style.Dark }).catch((e) => logError('statusBar', e));
@@ -46,6 +50,18 @@ if (native) {
 if (native) {
   // Opened from a "new chapter" notification: mgeko://manga/{slug}
   const open = (url?: string) => {
+    if (url && /^mgeko:\/\/(anilist|mal)\b/.test(url)) {
+      void handleAuthUrl(url)
+        .then((t) => {
+          toast(`${t?.name} connected`);
+          navigate('#/trackers');
+        })
+        .catch((e) => {
+          logError('trackers.signIn', e);
+          toast(e instanceof Error ? e.message : String(e));
+        });
+      return;
+    }
     const slug = url?.match(/^mgeko:\/\/manga\/([^/?#]+)/)?.[1];
     if (slug) navigate('#/manga/' + slug);
   };
@@ -68,6 +84,7 @@ async function boot() {
   await Promise.all([hydrate(), initHttpCache()]);
   initDownloads();
   start();
+  startTrackerSync();
   void refreshSession()
     .then(syncAccount)
     .catch((e) => logError('account.refreshSession', e));

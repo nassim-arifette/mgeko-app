@@ -16,6 +16,7 @@ async function gql<T>(query: string, variables: Record<string, unknown>, auth = 
 
 interface Media {
   id: number;
+  idMal?: number | null;
   title: { romaji?: string; english?: string; native?: string };
   synonyms?: string[];
   chapters?: number;
@@ -31,6 +32,7 @@ export function toMatch(m: Media): Match {
     title: names[0] ?? String(m.id),
     alt: names.slice(1),
     chapters: m.chapters ?? undefined,
+    malId: m.idMal ? String(m.idMal) : undefined,
     year: m.startDate?.year ?? undefined,
     type: [m.format, m.countryOfOrigin].filter(Boolean).join(' · '),
   };
@@ -55,7 +57,7 @@ export const anilist: Tracker = {
   url: (id) => `https://anilist.co/manga/${id}`,
   async search(q) {
     const d = await gql<{ Page: { media: Media[] } }>(
-      'query($s:String){Page(perPage:10){media(search:$s,type:MANGA){id title{romaji english native} synonyms chapters format countryOfOrigin startDate{year}}}}',
+      'query($s:String){Page(perPage:10){media(search:$s,type:MANGA){id idMal title{romaji english native} synonyms chapters format countryOfOrigin startDate{year}}}}',
       { s: q },
       false,
     );

@@ -75,6 +75,11 @@ export function disconnect(id: TrackerId) {
   });
 }
 
+export const toLink = (m: Match): Link => ({ id: m.id, title: m.title, ...(m.malId ? { malId: m.malId } : {}) });
+
+/** Services a series can be linked on: the connected ones, and always AniList, whose search is public and feeds the list export. */
+export const linkable = () => TRACKERS.filter((t) => t.id === 'anilist' || !!state().accounts[t.id]);
+
 export const linkOf = (slug: string, id: TrackerId): Link | undefined => state().links[slug]?.[id];
 
 export function setLink(slug: string, id: TrackerId, link: Link) {
@@ -129,12 +134,12 @@ async function run(opts: { slugs?: string[]; match?: boolean }): Promise<SyncRes
           if ((link === undefined || (link === 'none' && opts.slugs)) && opts.match && progress > 0) {
             const names = namesOf(slug);
             const found = names.length ? exactMatch(names, await t.search(names[0])) : undefined;
-            link = found ? { id: found.id, title: found.title } : 'none';
+            link = found ? toLink(found) : 'none';
             setLink(slug, t.id, link);
             await pause(GAP[t.id]);
           }
-          if (link === undefined || link === 'none') {
-            if (progress > 0) res.unmatched++;
+          if (typeof link !== 'object') {
+            if (progress > 0 && link !== 'skip') res.unmatched++;
             continue;
           }
           if (progress <= 0 || (state().pushed[slug]?.[t.id] ?? -1) >= progress) continue;
@@ -158,10 +163,94 @@ async function run(opts: { slugs?: string[]; match?: boolean }): Promise<SyncRes
   return res;
 }
 
-/** Series of the library that were read but have no link on at least one connected service. */
+/** Series of the library that were read but have no link on at least one linkable service. */
 export function unmatched(): string[] {
-  const on = connected();
-  return Object.keys(store.library()).filter((slug) => localProgress(slug) > 0 && on.some((t) => [undefined, 'none'].includes(linkOf(slug, t.id) as undefined)));
+  const on = linkable();
+  return Object.keys(store.library()).filter((slug) => localProgress(slug) > 0 && on.some((t) => linkOf(slug, t.id) === 'none'));
+}
+
+export interface ListExport {
+  xml: string;
+  exported: number;
+  /** Bookmarked series left out: nothing read, no certain match, or no MyAnimeList entry. */
+  missing: string[];
+}
+
+/**
+ * Builds a MyAnimeList list file (the XML its import page takes; AniList and Kitsu import the same file) with the progress of the bookmarked series.
+ * Series are found through AniList's public search, which also gives their MyAnimeList id; no account is needed.
+ */
+export async function exportList(onProgress?: (done: number, total: number) => void): Promise<ListExport> {
+  const slugs = Object.keys(store.library()).filter((slug) => localProgress(slug) > 0);
+  const rows: { id: string; title: string; progress: number }[] = [];
+  const missing: string[] = [];
+  let done = 0;
+  for (const slug of slugs) {
+    onProgress?.(done++, slugs.length);
+    let link = linkOf(slug, 'anilist');
+    if (link === undefined) {
+      const names = namesOf(slug);
+      const found = exactMatch(names, await anilist.search(names[0]));
+      link = found ? toLink(found) : 'none';
+      setLink(slug, 'anilist', link);
+      await pause(GAP.anilist);
+    }
+    const onMal = linkOf(slug, 'mal');
+    const id = typeof onMal === 'object' ? onMal.id : typeof link === 'object' ? link.malId : undefined;
+    if (id) rows.push({ id, title: typeof link === 'object' ? link.title : (store.library()[slug]?.title ?? slug), progress: localProgress(slug) });
+    else missing.push(slug);
+  }
+  onProgress?.(slugs.length, slugs.length);
+  return { xml: malXml(rows), exported: rows.length, missing };
+}
+
+const cdata = (s: string) => `<![CDATA[${s.split(']]>').join(']]]]><![CDATA[>')}]]>`;
+
+/** The manga list format of MyAnimeList's own export; `update_on_import` lets the import raise entries already on the list. */
+export function malXml(rows: { id: string; title: string; progress: number }[]): string {
+  const items = rows.map(
+    (r) => `  <manga>
+    <manga_mangadb_id>${Number(r.id)}</manga_mangadb_id>
+    <manga_title>${cdata(r.title)}</manga_title>
+    <manga_volumes>0</manga_volumes>
+    <manga_chapters>0</manga_chapters>
+    <my_id>0</my_id>
+    <my_read_volumes>0</my_read_volumes>
+    <my_read_chapters>${r.progress}</my_read_chapters>
+    <my_start_date>0000-00-00</my_start_date>
+    <my_finish_date>0000-00-00</my_finish_date>
+    <my_scanalation_group><![CDATA[]]></my_scanalation_group>
+    <my_score>0</my_score>
+    <my_storage></my_storage>
+    <my_retail_volumes>0</my_retail_volumes>
+    <my_status>Reading</my_status>
+    <my_comments><![CDATA[]]></my_comments>
+    <my_times_read>0</my_times_read>
+    <my_tags><![CDATA[]]></my_tags>
+    <my_priority>Low</my_priority>
+    <my_reread_value></my_reread_value>
+    <my_rereading>NO</my_rereading>
+    <my_discuss>YES</my_discuss>
+    <my_sns>default</my_sns>
+    <update_on_import>1</update_on_import>
+  </manga>`,
+  );
+  return `<?xml version="1.0" encoding="UTF-8" ?>
+<myanimelist>
+  <myinfo>
+    <user_id></user_id>
+    <user_name></user_name>
+    <user_export_type>2</user_export_type>
+    <user_total_manga>${rows.length}</user_total_manga>
+    <user_total_reading>${rows.length}</user_total_reading>
+    <user_total_completed>0</user_total_completed>
+    <user_total_onhold>0</user_total_onhold>
+    <user_total_dropped>0</user_total_dropped>
+    <user_total_plantoread>0</user_total_plantoread>
+  </myinfo>
+${items.join('\n')}
+</myanimelist>
+`;
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -175,7 +264,7 @@ export function startTrackerSync() {
     timer = setTimeout(() => {
       timer = undefined;
       const slugs = due();
-      if (slugs.length && navigator.onLine) void syncTrackers({ slugs: undefined }).catch((e) => logError('trackers.sync', e));
+      if (slugs.length && navigator.onLine) void syncTrackers({ slugs }).catch((e) => logError('trackers.sync', e));
     }, 8000);
   };
   store.onStoreChange(schedule);

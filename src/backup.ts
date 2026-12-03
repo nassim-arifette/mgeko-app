@@ -3,13 +3,16 @@ import { Share } from '@capacitor/share';
 import { native } from './http';
 import { exportData } from './store';
 
-/** Saves the backup as a JSON file and offers to share it; returns a message for the user. */
-export async function exportBackup(): Promise<string> {
-  const name = `mgeko-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  const json = exportData();
+/** Saves the backup as a JSON file; returns a message for the user. */
+export function exportBackup(): Promise<string> {
+  return saveFile(`mgeko-backup-${new Date().toISOString().slice(0, 10)}.json`, exportData(), 'application/json');
+}
+
+/** Writes a text file to Documents/Mgeko (a browser download outside Android) and offers to share it; returns a message for the user. */
+export async function saveFile(name: string, json: string, type: string): Promise<string> {
   if (!native) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([json], { type }));
     a.download = name;
     a.click();
     return `Saved ${name}`;

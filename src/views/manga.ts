@@ -1,3 +1,4 @@
+import { trackingSheet } from './trackers';
 import { chapterTime, manga, rateManga, setRemoteBookmark, type MangaDetail, type Chapter } from '../api';
 import { currentSession } from '../account';
 import { back, type Ctx } from '../router';
@@ -74,6 +75,7 @@ export async function mangaView({ el, params }: Ctx) {
       return list.setItems(sortAsc ? [...d.chapters].reverse() : d.chapters);
     }
     if (t.closest('#dlAll')) return downloadMenu(d);
+    if (t.closest('#track')) return trackingSheet(d.slug);
     if (t.closest('#rate')) return rateMenu(d);
     if (t.closest('#markAll')) {
       const all = store.readSet(d.slug).size >= d.chapters.length;
@@ -270,6 +272,7 @@ function render(el: HTMLElement, d: MangaDetail) {
       ${target ? `<a class="btn primary grow" href="#/read/${encodeURIComponent(d.slug)}/${encodeURIComponent(target.id)}">${icon('play')}<span>${esc(target.label)}</span></a>` : ''}
       <button class="btn square" id="fav" aria-label="Favorite">${icon('heart')}</button>
       <button class="btn square" id="dlAll" aria-label="Download">${icon('download')}</button>
+      <button class="btn square" id="track" aria-label="Tracking">${icon('link')}</button>
     </div>
     ${d.genres.length ? `<div class="chips-row">${d.genres.map((g) => `<a class="chip" href="#/browse?include_genres=${encodeURIComponent(g)}&sort=popular_all_time">${esc(g)}</a>`).join('')}</div>` : ''}
     ${d.summary ? `<div class="summary"><p>${esc(d.summary)}</p><button class="link" id="more-sum"></button></div>` : ''}

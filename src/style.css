@@ -2062,3 +2062,17 @@ img.avatar.big {
   margin: 0 16px 10px;
   flex: none;
 }
+
+.pad {
+  padding: 0 16px;
+}
+.track-hit {
+  display: block;
+  text-align: left;
+}
+.track-hit small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}

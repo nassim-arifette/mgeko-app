@@ -28,6 +28,7 @@ const ICONS: Record<string, string> = {
   checkAll: P('M18 6 7 17l-5-5') + P('m22 10-7.5 7.5L13 16'),
   trash: P('M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14'),
   x: P('M18 6 6 18M6 6l12 12'),
+  link: P('M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7') + P('M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'),
   sort: P('M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3'),
   refresh: P('M21 12a9 9 0 1 1-2.6-6.4L21 8') + P('M21 3v5h-5'),
   user: '<circle cx="12" cy="8" r="4"/>' + P('M4 21a8 8 0 0 1 16 0'),

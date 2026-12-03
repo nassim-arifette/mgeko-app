@@ -11,6 +11,8 @@ export interface Match {
   /** Other names of the series (romaji, English, native, synonyms). */
   alt: string[];
   chapters?: number;
+  /** MyAnimeList id of the series, when the service knows it (AniList does). */
+  malId?: string;
   year?: number;
   type?: string;
 }
@@ -32,7 +34,7 @@ export interface Account {
 }
 
 /** A linked series, or why there is none: `none` = no automatic match found, `skip` = the user does not want it tracked. */
-export type Link = { id: string; title: string } | 'none' | 'skip';
+export type Link = { id: string; title: string; malId?: string } | 'none' | 'skip';
 
 export interface TrackerState {
   accounts: Partial<Record<TrackerId, Account>>;

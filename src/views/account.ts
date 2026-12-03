@@ -7,6 +7,7 @@ import { confirmSheet, esc, icon, toast } from '../ui';
 import { checkChaptersNow, setChapterNotifications } from '../native';
 import { checkForUpdate, offerUpdate } from '../update';
 import { exportBackup } from '../backup';
+import { connected } from '../trackers';
 import { clearLog, getLog, logError } from '../log';
 
 let mode: 'login' | 'signup' = 'login';
@@ -94,6 +95,13 @@ export function accountView({ el }: Ctx) {
 
       <h2 class="panel-title">Data</h2>
       <section class="panel list">
+        <a class="list-item" href="#/trackers"><span><b>Tracking</b><small>${
+          connected().length
+            ? `Connected: ${connected()
+                .map((t) => t.name)
+                .join(', ')}`
+            : 'Export your progress to MyAnimeList, AniList or Kitsu'
+        }</small></span>${icon('chevronRight')}</a>
         <button class="list-item" id="export"><span>Export backup to a file</span>${icon('chevronRight')}</button>
         <label class="list-item" for="importFile"><span>Import a backup file</span>${icon('chevronRight')}</label>
         <input type="file" id="importFile" accept=".json,application/json" hidden>
