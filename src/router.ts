@@ -160,7 +160,7 @@ function initPullToRefresh() {
   window.addEventListener('touchcancel', () => void end());
 }
 
-/** iOS has no back button: a swipe to the right from the left screen edge presses the screen's back control, as in native apps. */
+/** iOS has no back button: a swipe to the right from the left screen edge presses the screen's back control, as in native apps. Not over the paged reader, where the same swipe turns the page. */
 function initEdgeSwipeBack() {
   const EDGE = 24;
   const DISTANCE = 70;
@@ -171,7 +171,7 @@ function initEdgeSwipeBack() {
     'touchstart',
     (e) => {
       const t = e.touches[0];
-      active = e.touches.length === 1 && t.clientX <= EDGE && !(e.target as Element | null)?.closest?.('input, textarea, select, #track');
+      active = e.touches.length === 1 && t.clientX <= EDGE && !(e.target as Element | null)?.closest?.('input, textarea, select, #track, .pages.paged');
       startX = t.clientX;
       startY = t.clientY;
     },
