@@ -1,5 +1,6 @@
 package app.mgeko.reader.data
 
+import kotlinx.coroutines.launch
 import app.mgeko.reader.site.MangaCard
 import app.mgeko.reader.site.MangaDetail
 import app.mgeko.reader.site.SiteApi
@@ -38,20 +39,37 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
         if (viewed.isNotEmpty()) db.read().add(viewed)
     }
 
-    /** Adds the account's bookmarks to the library; returns how many were new. */
+    /**
+     * Makes the library follow the account's bookmarks: adds the new ones and removes those that came from the account
+     * and were deleted on the site. Returns how many were new.
+     */
     suspend fun importBookmarks(): Int {
         val have = db.library().all().associateBy { it.slug }
         val remote = site.remoteBookmarks()
         val now = System.currentTimeMillis()
         db.library().putAll(remote.map { m: MangaCard -> have[m.slug]?.copy(remote = true) ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now, remote = true) })
+        // An empty answer is not trusted to mean "everything was removed".
+        if (remote.isNotEmpty()) {
+            val slugs = remote.mapTo(HashSet()) { it.slug }
+            for (e in have.values) if (e.remote == true && e.slug !in slugs) db.library().remove(e.slug)
+        }
         return remote.count { it.slug !in have }
     }
 
     suspend fun refreshLibrary(onError: (Throwable) -> Unit = {}, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
         val all = db.library().all()
-        all.forEachIndexed { i, e ->
-            runCatching { site.manga(e.slug, fresh = true) }.onSuccess { seen(it) }.onFailure(onError)
-            onProgress(i + 1, all.size)
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        kotlinx.coroutines.coroutineScope {
+            for (e in all) launch {
+                gate.acquire()
+                try {
+                    runCatching { site.manga(e.slug, fresh = true) }.onSuccess { seen(it) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else onError(it) }
+                } finally {
+                    gate.release()
+                }
+                onProgress(done.incrementAndGet(), all.size)
+            }
         }
     }
 

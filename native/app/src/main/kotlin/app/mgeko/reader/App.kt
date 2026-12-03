@@ -52,6 +52,9 @@ class App : Application(), SingletonImageLoader.Factory {
         )
     }
 
+    /** When the library was last checked for new chapters, so opening its tab again shortly after does not repeat it. */
+    @Volatile var libraryRefreshedAt = 0L
+
     fun setProfile(p: app.mgeko.reader.site.Profile?) {
         profile.value = p
         runCatching { if (p == null) profileFile.delete() else profileFile.writeText(listOf(p.email, p.commentName.orEmpty(), p.avatar).joinToString("\n")) }

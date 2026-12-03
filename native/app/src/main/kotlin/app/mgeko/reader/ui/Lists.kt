@@ -312,10 +312,23 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
             },
         )
     }
-    PullToRefreshBox(refreshing, { refreshing = true; scope.launch { app.repo.refreshLibrary({ app.log.add("library.refresh", it) }); refreshing = false } }) {
+    val refresh: suspend () -> Unit = {
+        refreshing = true
+        app.libraryRefreshedAt = System.currentTimeMillis()
+        // On the app scope: leaving the tab does not stop the check half way.
+        app.scope.launch {
+            // Signed in: the account's bookmarks come first, so series added on the site show up here by themselves.
+            if (app.prefs.user.value != null) runCatching { app.repo.importBookmarks() }.onFailure { app.log.add("bookmarks.import", it) }
+            app.repo.refreshLibrary({ app.log.add("library.refresh", it) })
+        }.join()
+        refreshing = false
+    }
+    // Opening the tab checks for new chapters, unless that was done in the last few minutes.
+    LaunchedEffect(Unit) { if (System.currentTimeMillis() - app.libraryRefreshedAt > 5 * 60_000L) refresh() }
+    PullToRefreshBox(refreshing, { scope.launch { refresh() } }) {
         Column(Modifier.fillMaxSize()) {
             OutlinedTextField(query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (entries.isEmpty()) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !importing, onClick = {
                     if (user == null) onSettings() else scope.launch {
                         importing = true
