@@ -4,6 +4,7 @@ import { clearSiteCookies } from '../http';
 import { back, type Ctx } from '../router';
 import * as store from '../store';
 import { confirmSheet, esc, icon, toast } from '../ui';
+import { android, ios } from '../http';
 import { checkChaptersNow, setChapterNotifications } from '../native';
 import { checkForUpdate, offerUpdate } from '../update';
 import { exportBackup } from '../backup';
@@ -83,15 +84,19 @@ export function accountView({ el }: Ctx) {
         ${toggle('wifiOnlyDownloads', 'Download on Wi-Fi only', 'Queued chapters wait for a Wi-Fi connection', st.wifiOnlyDownloads)}
         ${select('downloadDir', 'Storage location', 'For new downloads; existing ones stay where they are', st.downloadDir, [
           ['app', 'App storage (private)'],
-          ['documents', 'Documents/Mgeko (visible in Files)'],
+          ['documents', ios ? 'Files app (On My iPhone › Mgeko)' : 'Documents/Mgeko (visible in Files)'],
         ])}
       </section>
 
-      <h2 class="panel-title">Notifications</h2>
+      ${
+        ios
+          ? ''
+          : `<h2 class="panel-title">Notifications</h2>
       <section class="panel list">
         <label class="list-item toggle"><span><b>New chapter notifications</b><small>Checks your library series in the background about every 2 hours</small></span>
           <input type="checkbox" id="notify" ${st.notifyNewChapters ? 'checked' : ''}><i class="switch"></i></label>
-      </section>
+      </section>`
+      }
 
       <h2 class="panel-title">Data</h2>
       <section class="panel list">
@@ -110,8 +115,12 @@ export function accountView({ el }: Ctx) {
       <h2 class="panel-title">App</h2>
       <section class="panel list">
         <button class="list-item" id="checkUpdate"><span><b>Check for updates</b><small id="updState">Installed: v${__APP_VERSION__}</small></span>${icon('chevronRight')}</button>
-        <label class="list-item toggle"><span><b>Check for updates at launch</b><small>Offers to download and install new versions</small></span>
-          <input type="checkbox" id="autoUpdate" ${st.autoUpdate ? 'checked' : ''}><i class="switch"></i></label>
+        ${
+          android
+            ? `<label class="list-item toggle"><span><b>Check for updates at launch</b><small>Offers to download and install new versions</small></span>
+          <input type="checkbox" id="autoUpdate" ${st.autoUpdate ? 'checked' : ''}><i class="switch"></i></label>`
+            : ''
+        }
         <button class="list-item" id="showLog"><span><b>Error log</b><small>${getLog().length ? `${getLog().length} recorded problem${getLog().length !== 1 ? 's' : ''}` : 'No problem recorded'}</small></span>${icon('chevronRight')}</button>
       </section>
       ${

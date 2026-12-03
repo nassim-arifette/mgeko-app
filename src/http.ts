@@ -3,6 +3,9 @@ import { logError } from './log';
 import { STORES, idbGet, idbIndex, idbWrite, type WriteOp } from './storage';
 
 export const native = Capacitor.isNativePlatform();
+/** Android only: the APK updater and the background chapter check have no iOS counterpart. */
+export const android = Capacitor.getPlatform() === 'android';
+export const ios = Capacitor.getPlatform() === 'ios';
 export const SITE = 'https://www.mgeko.cc';
 export const IMG_HOST = 'https://imgsrv5.com';
 export const IMG_FALLBACK_HOST = 'https://images.mgeko.cc';

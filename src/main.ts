@@ -3,7 +3,7 @@ import { trackersView } from './views/trackers';
 import './style.css';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
-import { initHttpCache, native } from './http';
+import { android, initHttpCache, native } from './http';
 import { logError } from './log';
 import { toast } from './ui';
 import { initDownloads } from './downloads';
@@ -38,13 +38,14 @@ route('/trackers', trackersView);
 
 if (native) {
   StatusBar.setStyle({ style: Style.Dark }).catch((e) => logError('statusBar', e));
-  StatusBar.setBackgroundColor({ color: '#0d0e12' }).catch((e) => logError('statusBar', e));
-  App.addListener('backButton', () => {
-    const sheet = document.querySelector('.sheet-backdrop');
-    if (sheet) return (sheet as HTMLElement).click();
-    if (isRoot()) App.exitApp();
-    else history.back();
-  });
+  if (android) StatusBar.setBackgroundColor({ color: '#0d0e12' }).catch((e) => logError('statusBar', e));
+  if (android)
+    App.addListener('backButton', () => {
+      const sheet = document.querySelector('.sheet-backdrop');
+      if (sheet) return (sheet as HTMLElement).click();
+      if (isRoot()) App.exitApp();
+      else history.back();
+    });
 }
 
 if (native) {

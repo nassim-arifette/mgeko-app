@@ -1,6 +1,6 @@
 import { logError } from './log';
 import { registerPlugin } from '@capacitor/core';
-import { native } from './http';
+import { android } from './http';
 import * as store from './store';
 
 interface UpdatesPlugin {
@@ -22,7 +22,7 @@ function pushLibrary() {
 
 let timer: number | undefined;
 export function initChapterNotifications() {
-  if (!native) return;
+  if (!android) return;
   const apply = () => {
     void pushLibrary().catch((e) => logError('native.pushLibrary', e));
     void Updates.configure({ enabled: store.settings().notifyNewChapters, hours: 2 }).catch((e) => logError('native.configure', e));
@@ -36,16 +36,16 @@ export function initChapterNotifications() {
 
 /** Turns new-chapter notifications on or off; returns false when Android refused the permission. */
 export async function setChapterNotifications(on: boolean): Promise<boolean> {
-  if (on && native && !(await Updates.requestPermission()).granted) return false;
+  if (on && android && !(await Updates.requestPermission()).granted) return false;
   store.updateSettings({ notifyNewChapters: on });
   return true;
 }
 
-export const checkChaptersNow = () => (native ? Updates.checkNow() : Promise.resolve());
+export const checkChaptersNow = () => (android ? Updates.checkNow() : Promise.resolve());
 
 /** Downloads a release APK and opens Android's installer (Android always asks for confirmation). */
 export async function installApk(url: string, onProgress?: (percent: number) => void): Promise<void> {
-  if (!native) {
+  if (!android) {
     window.open(url, '_blank');
     return;
   }

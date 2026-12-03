@@ -1,5 +1,6 @@
 import { logError } from './log';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { android } from './http';
 import { installApk } from './native';
 import { settings } from './store';
 import { confirmSheet, toast } from './ui';
@@ -51,6 +52,11 @@ let installing = false;
 /** Asks, then downloads the APK and opens the installer. */
 export async function offerUpdate(u: AppUpdate, onState?: (text: string) => void): Promise<void> {
   if (installing) return;
+  if (!android) {
+    // On iOS a new version is installed from Xcode or TestFlight; in a browser the page is simply reloaded.
+    (onState ?? toast)(`Version ${u.version} is available.`);
+    return;
+  }
   const notes = u.notes.replace(/[#*`]/g, '').slice(0, 400) || `You have v${__APP_VERSION__}. Your data is kept.`;
   if (!(await confirmSheet(`Update to v${u.version}?`, notes, 'Download and install'))) return;
   installing = true;
@@ -73,7 +79,8 @@ export async function offerUpdate(u: AppUpdate, onState?: (text: string) => void
 
 /** Checks for a new release when the app starts (at most once per launch). */
 export async function autoUpdate() {
-  if (!settings().autoUpdate || !navigator.onLine) return;
+  // Only Android can install a release file by itself.
+  if (!android || !settings().autoUpdate || !navigator.onLine) return;
   const u = await checkForUpdate().catch((e) => (logError('update.check', e), null));
   if (u) await offerUpdate(u);
 }

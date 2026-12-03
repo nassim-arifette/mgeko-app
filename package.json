@@ -11,6 +11,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "ios:sync": "npm run build && cap sync ios",
+    "ios:open": "npm run ios:sync && cap open ios",
     "android:apk:debug": "npm run android:sync && cd android && ./gradlew assembleDebug"
   },
   "license": "UNLICENSED",
@@ -34,6 +36,7 @@
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.0.0",
     "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
     "@capacitor/network": "^9.0.2",
     "@capacitor/share": "^9.0.2",
     "@capacitor/status-bar": "^9.0.2"
