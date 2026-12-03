@@ -3,7 +3,6 @@
   "appName": "Mgeko",
   "webDir": "dist",
   "android": { "allowMixedContent": false },
-  "ios": { "contentInset": "never", "backgroundColor": "#0d0e12" },
   "plugins": {
     "CapacitorHttp": { "enabled": true },
     "StatusBar": { "backgroundColor": "#0f1115", "style": "DARK", "overlaysWebView": false }

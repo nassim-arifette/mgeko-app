@@ -1,6 +1,7 @@
 import { logError } from './log';
 import { registerPlugin } from '@capacitor/core';
-import { android } from './http';
+import { android, invalidate, SITE } from './http';
+import { session, type Session } from './api';
 import * as store from './store';
 
 interface UpdatesPlugin {
@@ -69,4 +70,31 @@ export async function installApk(url: string, onProgress?: (percent: number) => 
   } finally {
     void sub?.remove();
   }
+}
+
+interface SiteLoginPlugin {
+  open(o: { url: string; light: boolean }): Promise<void>;
+  close(): Promise<void>;
+  addListener(event: 'page', cb: () => void): Promise<{ remove(): Promise<void> }>;
+}
+const SiteLogin = registerPlugin<SiteLoginPlugin>('SiteLogin');
+
+/**
+ * Android: signs in on the site's own page, where the phone's password manager offers the
+ * credentials saved for mgeko.cc. Resolves once signed in or when the page is closed.
+ */
+export async function siteLogin(): Promise<Session> {
+  let done = false;
+  const sub = await SiteLogin.addListener('page', async () => {
+    if (done || !(await session()).loggedIn) return;
+    done = true;
+    SiteLogin.close().catch((e) => logError('siteLogin', e));
+  });
+  try {
+    await SiteLogin.open({ url: `${SITE}/portal/api/login/`, light: document.documentElement.dataset.theme === 'light' });
+  } finally {
+    sub.remove().catch(() => undefined);
+  }
+  invalidate();
+  return session();
 }

@@ -1115,6 +1115,16 @@ h4 {
 .form input:focus {
   border-color: var(--accent2);
 }
+.form + .or,
+.or {
+  text-align: center;
+  font-size: 12px;
+  margin: 10px 0;
+}
+#siteLogin {
+  width: 100%;
+  margin-top: 12px;
+}
 .form-error {
   margin: 0;
   color: var(--danger-text);

@@ -9,18 +9,7 @@ Unofficial Android reader for [mgeko.cc](https://www.mgeko.cc), built with Vite,
 - Android notifications for new chapters, file backup / restore, in-app updates from GitHub releases, tablet layout.
 - Tracking: export of your progress as a MyAnimeList list file (also imported by AniList and Kitsu), and optional direct progress sync to AniList, MyAnimeList and Kitsu.
 
-## iOS (iPhone and iPad)
-
-The same code runs on iOS through the Xcode project in `ios/`. It needs a Mac with Xcode 16 or later:
-
-```sh
-npm ci
-npm run ios:open   # builds the web code, syncs it and opens Xcode
-```
-
-In Xcode, select the `App` target, choose your team under Signing & Capabilities, then run on a simulator or a device. With a free Apple account the app must be reinstalled every 7 days; TestFlight needs the paid developer program.
-
-Differences from Android: no in-app updater (iOS does not allow installing a release file) and no background check for new chapters. Downloads saved to "Files app" appear under On My iPhone › Mgeko. CI builds the project for the simulator on every push; it has not been run on a device yet.
+The iOS version (Capacitor Xcode project) is kept on the [`ios` branch](https://github.com/nassim-arifette/mgeko-app/tree/ios).
 
 ## Site requests used
 

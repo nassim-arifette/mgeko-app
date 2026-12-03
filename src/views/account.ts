@@ -6,7 +6,7 @@ import { applyTheme } from '../theme';
 import * as store from '../store';
 import { confirmSheet, esc, icon, toast } from '../ui';
 import { android, ios } from '../http';
-import { checkChaptersNow, setChapterNotifications } from '../native';
+import { checkChaptersNow, setChapterNotifications, siteLogin } from '../native';
 import { checkForUpdate, offerUpdate } from '../update';
 import { exportBackup } from '../backup';
 import { connected } from '../trackers';
@@ -29,6 +29,7 @@ export function accountView({ el }: Ctx) {
                 <div class="row-title">${esc(s.user)}</div>
                 <button class="btn danger ghost" id="logout">Sign out</button></div>`
             : `<div class="seg wide" id="mode"><button data-m="login" class="${mode === 'login' ? 'on' : ''}">Sign in</button><button data-m="signup" class="${mode === 'signup' ? 'on' : ''}">Create account</button></div>
+               ${android && mode === 'login' ? `<button class="btn" id="siteLogin">${icon('user')} Use a saved password</button><p class="muted or">or type it here</p>` : ''}
                <form id="auth" class="form" autocomplete="on">
                  <label>Username<input name="user" required autocomplete="username" autocapitalize="off" spellcheck="false"></label>
                  ${mode === 'signup' ? `<label>Email<input name="email" type="email" required autocomplete="email"></label>` : ''}
@@ -202,6 +203,20 @@ export function accountView({ el }: Ctx) {
       return draw();
     }
     if (t.closest('#back')) return back();
+    if (t.closest('#siteLogin')) {
+      try {
+        const s = await siteLogin();
+        if (!s.loggedIn) return;
+        setSession(s);
+        toast(`Welcome ${s.user ?? ''}!`);
+        draw();
+        loadProfile();
+      } catch (ex) {
+        logError('siteLogin', ex);
+        toast('Could not open the sign-in page.');
+      }
+      return;
+    }
     const m = t.closest<HTMLElement>('[data-m]')?.dataset.m;
     if (m) {
       mode = m as typeof mode;

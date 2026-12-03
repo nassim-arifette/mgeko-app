@@ -1,6 +1,5 @@
 node_modules/
 dist/
 android/
-ios/
 package-lock.json
 tests/fixtures
