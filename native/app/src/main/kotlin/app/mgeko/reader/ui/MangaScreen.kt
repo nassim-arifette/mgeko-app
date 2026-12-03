@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +88,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         val readIds = remember(read) { read.toHashSet() }
         val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
         PullToRefreshBox(refreshing, { refreshing = true; attempt++ }) {
-            LazyColumn(Modifier.fillMaxSize()) {
+            val header: LazyListScope.() -> Unit = {
                 item {
                     Row(Modifier.padding(12.dp)) {
                         Cover(d.cover, Modifier.width(120.dp))
@@ -127,6 +130,8 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                         items(similar, key = { it.slug }) { m -> Column(Modifier.width(104.dp)) { MangaTile(m.title, m.cover, m.rating?.let { "★ $it" }) { onManga(m.slug) } } }
                     }
                 }
+            }
+            val chapters: LazyListScope.() -> Unit = {
                 item { Text("${d.chapters.size} chapters", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp)) }
                 // Lazy: only the visible rows of a 900-chapter series are composed.
                 items(d.chapters, key = { it.id }) { c ->
@@ -156,6 +161,12 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                         )
                     }
                 }
+            }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                if (maxWidth >= 720.dp) Row {
+                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), content = header)
+                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), content = chapters)
+                } else LazyColumn(Modifier.fillMaxSize()) { header(); chapters() }
             }
         }
     }

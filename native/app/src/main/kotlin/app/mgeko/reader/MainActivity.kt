@@ -27,6 +27,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -92,30 +97,32 @@ class MainActivity : ComponentActivity() {
                 val openManga = { slug: String -> nav.navigate("manga/$slug") }
                 val openComments = { location: String -> nav.navigate("comments/" + Uri.encode(location)) }
                 val read = { chapter: String, page: Int, cover: String -> startActivity(ReaderActivity.intent(this, chapter, page, cover)) }
+                val go = { id: String -> nav.navigate(id) { popUpTo("home"); launchSingleTop = true } }
+                val tabIcon: @Composable (String) -> Unit = { id ->
+                    Icon(
+                        when (id) {
+                            "home" -> Icons.Outlined.Home
+                            "browse" -> Icons.Outlined.Search
+                            "library" -> Icons.Outlined.BookmarkBorder
+                            "history" -> Icons.Outlined.History
+                            "downloads" -> Icons.Outlined.DownloadDone
+                            else -> Icons.Outlined.Settings
+                        },
+                        contentDescription = null,
+                    )
+                }
+                // A side rail on tablets and landscape, the bottom bar on phones.
+                val wide = LocalConfiguration.current.screenWidthDp >= 720
                 Scaffold(bottomBar = {
-                    NavigationBar {
-                        for ((id, label) in tabs) NavigationBarItem(
-                            selected = route == id,
-                            onClick = { nav.navigate(id) { popUpTo("home"); launchSingleTop = true } },
-                            icon = {
-                                Icon(
-                                    when (id) {
-                                        "home" -> Icons.Outlined.Home
-                                        "browse" -> Icons.Outlined.Search
-                                        "library" -> Icons.Outlined.BookmarkBorder
-                                        "history" -> Icons.Outlined.History
-                                        "downloads" -> Icons.Outlined.DownloadDone
-                                        else -> Icons.Outlined.Settings
-                                    },
-                                    contentDescription = null,
-                                )
-                            },
-                            label = { Text(label) },
-                        )
+                    if (!wide) NavigationBar {
+                        for ((id, label) in tabs) NavigationBarItem(selected = route == id, onClick = { go(id) }, icon = { tabIcon(id) }, label = { Text(label) })
                     }
                 }) { pad ->
-                    Box(Modifier.fillMaxSize().padding(pad)) {
-                        NavHost(nav, "home") {
+                    Row(Modifier.fillMaxSize().padding(pad)) {
+                        if (wide) NavigationRail {
+                            for ((id, label) in tabs) NavigationRailItem(selected = route == id, onClick = { go(id) }, icon = { tabIcon(id) }, label = { Text(label) })
+                        }
+                        NavHost(nav, "home", Modifier.weight(1f)) {
                             composable("home") { HomeScreen(app, openManga) }
                             composable("browse") { BrowseScreen(app, openManga) }
                             composable("library") { LibraryScreen(app, openManga) }
