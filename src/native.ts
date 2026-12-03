@@ -1,0 +1,71 @@
+import { registerPlugin } from '@capacitor/core';
+import { native } from './http';
+import * as store from './store';
+
+interface UpdatesPlugin {
+  setLibrary(o: { library: string }): Promise<void>;
+  configure(o: { enabled: boolean; hours: number }): Promise<void>;
+  checkNow(): Promise<void>;
+  requestPermission(): Promise<{ granted: boolean }>;
+  installUpdate(o: { url: string }): Promise<{ needsPermission?: boolean } | void>;
+  addListener(event: 'updateProgress', cb: (p: { percent: number }) => void): Promise<{ remove(): Promise<void> }>;
+}
+const Updates = registerPlugin<UpdatesPlugin>('Updates');
+
+/** Gives the background checker the library with the newest chapter number known for each series. */
+function pushLibrary() {
+  const lib: Record<string, { title: string; latest: string }> = {};
+  for (const e of Object.values(store.library())) lib[e.slug] = { title: e.title, latest: (e.latestChapter ?? '').replace(/^Chapter\s+/i, '') };
+  return Updates.setLibrary({ library: JSON.stringify(lib) });
+}
+
+let timer: number | undefined;
+export function initChapterNotifications() {
+  if (!native) return;
+  const apply = () => {
+    void pushLibrary().catch(() => undefined);
+    void Updates.configure({ enabled: store.settings().notifyNewChapters, hours: 2 }).catch(() => undefined);
+  };
+  apply();
+  store.onStoreChange(() => {
+    clearTimeout(timer);
+    timer = window.setTimeout(apply, 1500);
+  });
+}
+
+/** Turns new-chapter notifications on or off; returns false when Android refused the permission. */
+export async function setChapterNotifications(on: boolean): Promise<boolean> {
+  if (on && native && !(await Updates.requestPermission()).granted) return false;
+  store.updateSettings({ notifyNewChapters: on });
+  return true;
+}
+
+export const checkChaptersNow = () => (native ? Updates.checkNow() : Promise.resolve());
+
+/** Downloads a release APK and opens Android's installer (Android always asks for confirmation). */
+export async function installApk(url: string, onProgress?: (percent: number) => void): Promise<void> {
+  if (!native) {
+    window.open(url, '_blank');
+    return;
+  }
+  const sub = onProgress ? await Updates.addListener('updateProgress', (p) => onProgress(p.percent)) : null;
+  try {
+    const r = await Updates.installUpdate({ url });
+    if (r && r.needsPermission) {
+      // Android opened its "Install unknown apps" screen: continue once the user comes back to the app.
+      onProgress?.(0);
+      await new Promise<void>((resolve) => {
+        const back = () => {
+          if (document.visibilityState !== 'visible') return;
+          document.removeEventListener('visibilitychange', back);
+          resolve();
+        };
+        document.addEventListener('visibilitychange', back);
+      });
+      const again = await Updates.installUpdate({ url });
+      if (again && again.needsPermission) throw new Error('Allow Mgeko to install apps, then check for updates again.');
+    }
+  } finally {
+    void sub?.remove();
+  }
+}
