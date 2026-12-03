@@ -11,6 +11,8 @@ data class MangaCard(
     val badge: String? = null,
     val views: String? = null,
     val updated: String? = null,
+    /** Reader id of the latest chapter, when the page links to it. */
+    val latestId: String? = null,
 )
 
 data class BrowseFilters(
@@ -23,6 +25,8 @@ data class BrowseFilters(
     val safeMode: Boolean = true,
     /** Only series with at least this many chapters (0: any). */
     val minChapters: Int = 0,
+    /** Site tags, all required, in the site form ("op-mc"). */
+    val tags: List<String> = emptyList(),
 )
 
 data class BrowsePage(val items: List<MangaCard>, val page: Int, val numPages: Int, val total: Int)

@@ -40,14 +40,19 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     }
 
     /**
-     * Makes the library follow the account's bookmarks: adds the new ones and removes those that came from the account
-     * and were deleted on the site. Returns how many were new.
+     * Makes the library follow the account's bookmarks: adds the new ones, removes those that came from the account and
+     * were deleted on the site, and takes the latest chapter the bookmark page gives. Returns how many were new.
      */
     suspend fun importBookmarks(): Int {
-        val have = db.library().all().associateBy { it.slug }
         val remote = site.remoteBookmarks()
+        val have = db.library().all().associateBy { it.slug }
         val now = System.currentTimeMillis()
-        db.library().putAll(remote.map { m: MangaCard -> have[m.slug]?.copy(remote = true) ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now, remote = true) })
+        db.library().putAll(remote.map { m: MangaCard ->
+            val e = have[m.slug] ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now)
+            // Same latest chapter as known: nothing to look for on the series page.
+            if (m.latestId == null || m.latestId != e.latestId) e.copy(remote = true)
+            else e.copy(remote = true, checkedAt = now)
+        })
         // An empty answer is not trusted to mean "everything was removed".
         if (remote.isNotEmpty()) {
             val slugs = remote.mapTo(HashSet()) { it.slug }
@@ -56,22 +61,78 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
         return remote.count { it.slug !in have }
     }
 
-    suspend fun refreshLibrary(onError: (Throwable) -> Unit = {}, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
-        val all = db.library().all()
-        val gate = kotlinx.coroutines.sync.Semaphore(4)
-        val done = java.util.concurrent.atomic.AtomicInteger(0)
-        kotlinx.coroutines.coroutineScope {
-            for (e in all) launch {
-                gate.acquire()
+    /** What the library check is doing ("12 / 80"), null when idle. */
+    val syncing = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private val syncLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Account bookmarks, then new chapters. Only one runs at a time; a second call returns at once. Returns a short
+     * message when something went wrong, null otherwise.
+     */
+    suspend fun sync(onError: (String, Throwable) -> Unit): String? {
+        if (!syncLock.tryLock()) return null
+        val started = System.currentTimeMillis()
+        try {
+            syncing.value = ""
+            var problem: String? = null
+            if (prefs.user.value != null) {
                 try {
-                    runCatching { site.manga(e.slug, fresh = true) }.onSuccess { seen(it) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else onError(it) }
-                } finally {
-                    gate.release()
+                    importBookmarks()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onError("bookmarks.import", e)
+                    // No network: the series pages would fail the same way, one by one.
+                    if (e is java.io.IOException) return "Offline: library not refreshed"
+                    problem = "Account sync failed"
                 }
-                onProgress(done.incrementAndGet(), all.size)
             }
+            val failed = refreshLibrary(started) { done, total -> syncing.value = "$done / $total" }
+            if (failed != null) {
+                onError("library.refresh", failed)
+                problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
+            }
+            return problem
+        } finally {
+            syncing.value = null
+            syncLock.unlock()
         }
     }
+
+    /**
+     * Loads the page of every series not already checked since `since`. Stops at the first network failure, and gives
+     * up after a few other errors; returns the error that stopped it or the last one met.
+     */
+    suspend fun refreshLibrary(since: Long = Long.MAX_VALUE, onProgress: (Int, Int) -> Unit = { _, _ -> }): Throwable? {
+        val all = db.library().all().filter { (it.checkedAt ?: 0) < since }
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val errors = java.util.concurrent.atomic.AtomicInteger(0)
+        var last: Throwable? = null
+        try {
+            kotlinx.coroutines.coroutineScope {
+                for (e in all) launch {
+                    gate.acquire()
+                    try {
+                        seen(site.manga(e.slug, fresh = true))
+                    } catch (x: kotlinx.coroutines.CancellationException) {
+                        throw x
+                    } catch (x: Exception) {
+                        last = x
+                        if (x is java.io.IOException || errors.incrementAndGet() >= 5) throw Stopped(x)
+                    } finally {
+                        gate.release()
+                    }
+                    onProgress(done.incrementAndGet(), all.size)
+                }
+            }
+        } catch (s: Stopped) {
+            return s.cause
+        }
+        return last
+    }
+
+    private class Stopped(cause: Throwable) : RuntimeException(cause)
 
     suspend fun setRead(d: MangaDetail, chapterIds: List<String>, read: Boolean) {
         if (read) db.read().add(chapterIds.map { ReadChapter(d.slug, it) }) else db.read().remove(d.slug, chapterIds)

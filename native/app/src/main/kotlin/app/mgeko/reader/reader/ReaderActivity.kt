@@ -272,15 +272,38 @@ class ReaderActivity : ComponentActivity() {
     private fun cycleMode() {
         val modes = listOf("vertical" to "Vertical scroll", "paged-ltr" to "Page by page · left to right", "paged-rtl" to "Page by page · right to left")
         val now = modes.indexOfFirst { it.first == app.prefs.settings.value.readerMode }
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Reading options")
-            .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), now) { dialog, i ->
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        lateinit var dialog: android.app.AlertDialog
+        val group = android.widget.RadioGroup(this).apply {
+            modes.forEachIndexed { i, m -> addView(android.widget.RadioButton(context).apply { id = i + 1; text = m.second; textSize = 16f; setPadding(pad / 2, pad / 2, 0, pad / 2) }) }
+            check(now + 1)
+            setOnCheckedChangeListener { _, id ->
                 dialog.dismiss()
-                if (i != now) lifecycleScope.launch {
-                    app.prefs.update { it.copy(readerMode = modes[i].first) }
+                if (id - 1 != now) lifecycleScope.launch {
+                    app.prefs.update { it.copy(readerMode = modes[id - 1].first) }
                     chapter?.let(::show)
                 }
             }
+        }
+        // Zoom: the same − / + / reset as the bottom bar; kept for the next chapters, one value per mode.
+        val percent = TextView(this).apply { text = zoomLabel.text; textSize = 16f; gravity = Gravity.CENTER; minWidth = pad * 3 }
+        val step = { by: Float? -> zoomBy(by); percent.text = zoomLabel.text }
+        val button = { t: String, by: Float? -> android.widget.Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = t; textSize = 16f; isAllCaps = false; maxLines = 1; minWidth = 0; minimumWidth = 0; setOnClickListener { step(by) } } }
+        val zoom = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(button("−", -0.1f)); addView(percent); addView(button("+", 0.1f)); addView(button("Reset", null))
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(group)
+            addView(TextView(context).apply { text = "Zoom"; textSize = 14f; alpha = 0.7f; setPadding(0, pad, 0, 0) })
+            addView(zoom)
+        }
+        dialog = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Reading options")
+            .setView(body)
+            .setPositiveButton("Done", null)
             .show()
     }
 

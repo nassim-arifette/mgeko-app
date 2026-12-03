@@ -3,6 +3,8 @@ package app.mgeko.reader.ui
 import app.mgeko.reader.data.Downloads
 import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +63,38 @@ import kotlinx.coroutines.withContext
 
 @Composable
 private fun Group(title: String) = Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 4.dp))
+
+/** A titled block of settings on its own rounded surface. */
+@Composable
+private fun Panel(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Group(title)
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    ) { Column(Modifier.padding(vertical = 8.dp), content = content) }
+}
+
+/** A full-width row that opens or does something. */
+@Composable
+private fun Item(label: String, sub: String? = null, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            if (sub != null) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!danger) Text("›", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ZoomRow(label: String, value: Float, min: Float, max: Float, step: Float, set: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        TextButton({ set((Math.round((value - step) * 20) / 20f).coerceIn(min, max)) }, enabled = value > min) { Text("−", fontSize = 20.sp) }
+        TextButton({ set(1f) }) { Text("${Math.round(value * 100)}%") }
+        TextButton({ set((Math.round((value + step) * 20) / 20f).coerceIn(min, max)) }, enabled = value < max) { Text("+", fontSize = 20.sp) }
+    }
+}
 
 @Composable
 private fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) {
@@ -123,19 +157,27 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         if (user != null) {
             val account by app.profile.collectAsState()
             LaunchedEffect(user) { runCatching { app.site.profile() }.onSuccess(app::setProfile) }
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Avatar(account?.avatar.orEmpty(), account?.commentName ?: user!!, 64)
-                Column {
-                    Text(account?.commentName ?: user!!, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                    if (account?.commentName != null && account?.commentName != user) Text(user!!, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    account?.email?.takeIf { it.isNotEmpty() && it != user }?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val syncing by app.repo.syncing.collectAsState()
+            // Header: picture in the middle over the app gradient, then the names.
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFFF4F79), androidx.compose.ui.graphics.Color(0xFF8B5CFF))))
+                .clickable(enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }.padding(vertical = 22.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color.White).padding(3.dp)) { Avatar(account?.avatar.orEmpty(), account?.commentName ?: user!!, 84) }
+                    Text(account?.commentName ?: user!!, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = androidx.compose.ui.graphics.Color.White, modifier = Modifier.padding(top = 10.dp))
+                    val under = listOfNotNull(user!!.takeIf { account?.commentName != null && account?.commentName != user }, account?.email?.takeIf { it.isNotEmpty() && it != user })
+                    if (under.isNotEmpty()) Text(under.joinToString(" · "), fontSize = 13.sp, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy, onClick = { run { "${app.repo.importBookmarks()} new series added from your bookmarks." } }) { Text("Import bookmarks") }
-                OutlinedButton(onClick = onNotifications) { Text("Notifications") }
-                OutlinedButton(enabled = !busy, onClick = { run { profile = app.site.profile().also(app::setProfile); "" } }) { Text("Edit profile") }
-                OutlinedButton(enabled = !busy, onClick = { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }) { Text("Sign out") }
+            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }
+                    Item("Notifications", "Replies and votes on your comments", onClick = onNotifications)
+                    Item("Sync bookmarks", if (syncing != null) "Syncing…" else "Library follows your mgeko bookmarks", enabled = !busy && syncing == null) {
+                        run { val n = app.repo.importBookmarks(); app.scope.launch { app.repo.sync { where, e -> app.log.add(where, e) } }; "$n new series added from your bookmarks." }
+                    }
+                    Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }
+                }
             }
         } else {
             var name by rememberSaveable { mutableStateOf("") }
@@ -224,7 +266,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         }
         if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
-        Group("App")
+        Panel("App") {
         Choice("Theme", listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> set { it.copy(theme = v) } }
         Toggle("Hide mature series", s.safeMode) { v -> set { it.copy(safeMode = v) } }
 
@@ -251,10 +293,11 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         }
         val logged by app.log.entries.collectAsState()
         var showLog by remember { mutableStateOf(false) }
-        TextButton({ showLog = true }, Modifier.padding(horizontal = 4.dp)) { Text("Error log" + if (logged.isEmpty()) "" else " (${logged.size})") }
+        Item("Error log", if (logged.isEmpty()) "No errors recorded" else "${logged.size} recorded") { showLog = true }
         if (showLog) ErrorLogDialog(app) { showLog = false }
+        }
 
-        Group("Downloads")
+        Panel("Downloads") {
         Toggle("Wi-Fi only", s.wifiOnlyDownloads) { v -> set { it.copy(wifiOnlyDownloads = v) } }
         if (Downloads.DOCUMENTS_OK) Choice("Save to", listOf("app" to "App storage", "documents" to "Documents/Mgeko"), s.downloadDir) { v -> set { it.copy(downloadDir = v) } }
         if (Downloads.DOCUMENTS_OK) {
@@ -273,19 +316,23 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             }
             found?.let { Text(it, Modifier.padding(horizontal = 16.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-
-        Group("Reader")
-        Choice("Mode", listOf("vertical" to "Vertical", "paged-ltr" to "Pages →", "paged-rtl" to "Pages ←"), s.readerMode) { v -> set { it.copy(readerMode = v) } }
-        Toggle("Gap between pages", s.readerGap) { v -> set { it.copy(readerGap = v) } }
-        Toggle("Keep screen on", s.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
-
-        Group("Backup")
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(enabled = !busy, onClick = { exporter.launch("mgeko-backup.json") }) { Text("Export") }
-            OutlinedButton(enabled = !busy, onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import") }
         }
 
-        Group("Tracking")
+        Panel("Reader") {
+        Choice("Mode", listOf("vertical" to "Vertical", "paged-ltr" to "Pages →", "paged-rtl" to "Pages ←"), s.readerMode) { v -> set { it.copy(readerMode = v) } }
+        // The same two values as the − / + of the reader, one per mode.
+        ZoomRow("Zoom · vertical", s.readerZoom, 0.5f, 3f, 0.1f) { v -> set { it.copy(readerZoom = v) } }
+        ZoomRow("Zoom · pages", s.pagedZoom, 1f, 3f, 0.25f) { v -> set { it.copy(pagedZoom = v) } }
+        Toggle("Gap between pages", s.readerGap) { v -> set { it.copy(readerGap = v) } }
+        Toggle("Keep screen on", s.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
+        }
+
+        Panel("Backup") {
+        Item("Export", "Library, history, read chapters and settings in one file", enabled = !busy) { exporter.launch("mgeko-backup.json") }
+        Item("Import", "From a backup of this app or of version 2", enabled = !busy) { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }
+        }
+
+        Panel("Tracking") {
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("A list file for MyAnimeList, AniList or Kitsu with the last chapter read of each bookmarked series.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled = !busy, onClick = {
@@ -306,6 +353,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             }) { Text("Export a list file") }
             if (trackNote.isNotEmpty()) Text(trackNote, style = MaterialTheme.typography.bodySmall)
             TrackerAccounts(app, busy, ::run, unmatched.map { Triple(it.first, it.second, FILE) }) { slug -> unmatched = unmatched.filter { it.first != slug } }
+        }
         }
     }
 }

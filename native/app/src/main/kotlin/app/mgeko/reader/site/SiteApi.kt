@@ -10,6 +10,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.jsoup.Jsoup
 import java.net.URLEncoder
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withPermit
 
 data class Session(val loggedIn: Boolean, val user: String?)
 
@@ -25,7 +28,15 @@ fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
         val img = a.selectFirst("img") ?: a.closest("li")?.selectFirst("img")
         val title = a.attr("title").ifEmpty { img?.attr("alt").orEmpty().ifEmpty { txt(a) } }
         if (title.isEmpty()) continue
-        out[slug] = MangaCard(slug, title, imgSrc(img))
+        // The card also names the latest chapter and its age, which saves loading the series page to look for new chapters.
+        val li = a.closest("li")
+        val last = li?.selectFirst(".latest-chapter a[href*=/reader/]")
+        out[slug] = MangaCard(
+            slug, title, imgSrc(img),
+            latest = last?.let { chapterLabel(txt(it).replace(Regex("^chapter\\s+", RegexOption.IGNORE_CASE), "")) }?.ifEmpty { null },
+            updated = li?.selectFirst(".novel-stats > span")?.let(::txt)?.ifEmpty { null },
+            latestId = chapterIdFromHref(last?.attr("href")),
+        )
     }
     return out.values.toList() to maxOf(lastPage, 1)
 }
@@ -44,7 +55,7 @@ class SiteApi(private val http: Http) {
 
     suspend fun browse(f: BrowseFilters, page: Int = 1): BrowsePage {
         val res = parseBrowse(http.getText("/browse-comics/data/?" + browseQuery(f, page)))
-        if (page != 1 || f.q.isEmpty() || f.includeGenres.isNotEmpty() || f.excludeGenres.isNotEmpty() || f.type.isNotEmpty() || f.status.isNotEmpty() || f.minChapters > 0) return res
+        if (page != 1 || f.q.isEmpty() || f.includeGenres.isNotEmpty() || f.excludeGenres.isNotEmpty() || f.type.isNotEmpty() || f.status.isNotEmpty() || f.minChapters > 0 || f.tags.isNotEmpty()) return res
         // The site search misses some titles that its autocomplete finds: put those first.
         val have = res.items.mapTo(HashSet()) { it.slug }
         val add = runCatching { suggest(f.q) }.getOrDefault(emptyList()).filter { it.slug !in have }
@@ -53,6 +64,12 @@ class SiteApi(private val http: Http) {
 
     /** One page (about 50 series) of the latest-releases feed, always fetched fresh. */
     suspend fun latestReleases(page: Int = 1): List<MangaCard> = parseLatestReleases(http.getText("/jumbo/manga/?results=$page&filter=All", fresh = true))
+
+    /** The chapters of the last days with the most likes, as the "Hot Chaps" tab of the site. */
+    suspend fun hotChapters(): List<MangaCard> = parseLatestReleases(http.getText("/jumbo/manga/?results=1&filter=All&hot=true"))
+
+    /** Tags whose name contains `term` (at least two letters). */
+    suspend fun tags(term: String): List<String> = parseTags(http.getText("/get/tags/?tag=" + URLEncoder.encode(term, "UTF-8").replace("+", "%20")))
 
     // ---- Series ----
 
@@ -151,17 +168,15 @@ class SiteApi(private val http: Http) {
 
     /** Series bookmarked on the site account (all pages). */
     suspend fun remoteBookmarks(): List<MangaCard> {
-        val out = LinkedHashMap<String, MangaCard>()
-        var last = 1
-        var page = 1
-        while (page <= last && page <= 50) {
-            val (items, lastPage) = parseBookmarksPage(http.getText("/portal/bookmark/?page=$page", fresh = true))
-            last = maxOf(last, lastPage)
-            val before = out.size
-            for (m in items) out.putIfAbsent(m.slug, m)
-            if (out.size == before) break
-            page++
+        suspend fun page(n: Int) = parseBookmarksPage(http.getText("/portal/bookmark/?page=$n", fresh = true))
+        val (first, last) = page(1)
+        // The first page tells how many there are; the others are loaded together, a few at a time.
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val rest = kotlinx.coroutines.coroutineScope {
+            (2..minOf(last, 50)).map { n -> async { gate.withPermit { page(n).first } } }.awaitAll()
         }
+        val out = LinkedHashMap<String, MangaCard>()
+        for (m in first + rest.flatten()) out.putIfAbsent(m.slug, m)
         return out.values.toList()
     }
 }

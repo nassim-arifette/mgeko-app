@@ -87,6 +87,7 @@ fun browseQuery(f: BrowseFilters, page: Int): String = buildList {
     if (f.includeGenres.isNotEmpty()) add("include_genres=" + enc(f.includeGenres.joinToString(",")))
     if (f.excludeGenres.isNotEmpty()) add("exclude_genres=" + enc(f.excludeGenres.joinToString(",")))
     if (f.minChapters > 0) add("min_chapters=${f.minChapters}")
+    if (f.tags.isNotEmpty()) add("tags=" + enc(f.tags.joinToString(",")))
     add("safe_mode=" + if (f.safeMode) "1" else "0")
 }.joinToString("&")
 
@@ -131,6 +132,15 @@ fun parseSuggest(html: String): List<MangaCard> = Jsoup.parse(html).select("li.n
     )
 }
 
+@Serializable
+private data class TagItem(@SerialName("tag_name") val name: String = "")
+
+/** Tag names answered by `/get/tags/`. */
+fun parseTags(json: String): List<String> = SiteJson.decodeFromString<List<TagItem>>(json).map { it.name }.filter { it.isNotBlank() }
+
+/** The form of a tag name the browse filter expects: "OP MC" becomes "op-mc". */
+fun tagValue(name: String): String = name.trim().lowercase().replace(Regex("\\s+"), "-")
+
 /** Latest chapter releases listed on `/jumbo/manga/` (one card per updated series, newest first). */
 fun parseLatestReleases(html: String): List<MangaCard> {
     val seen = HashSet<String>()
@@ -145,6 +155,7 @@ fun parseLatestReleases(html: String): List<MangaCard> {
             latest = if (latest.isEmpty()) null else chapterLabel(latest),
             rating = ratingOf(txt(a.selectFirst(".score"))),
             badge = txt(a.selectFirst(".status")).ifEmpty { null },
+            views = txt(a.selectFirst(".heartsUpdates")).ifEmpty { null },
             updated = txt(a.selectFirst(".novel-stats span")).replace(Regex("^.*?added\\s+", RegexOption.IGNORE_CASE), "").ifEmpty { null },
         )
     }

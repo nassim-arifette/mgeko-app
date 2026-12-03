@@ -69,6 +69,13 @@ class ParsersTest {
     }
 
     @Test
+    fun tags() {
+        assertEquals(listOf("OP MC", "Regression"), parseTags("""[{"tag_name":"OP MC"},{"tag_name":"Regression"},{"tag_name":""}]"""))
+        assertEquals("op-mc", tagValue(" OP  MC "))
+        assertEquals("page=1&sort=latest&tags=regression%2Cop-mc&safe_mode=1", browseQuery(BrowseFilters(tags = listOf("regression", "op-mc")), 1))
+    }
+
+    @Test
     fun suggest() {
         val items = parseSuggest(fixture("autocomplete.html"))
         assertEquals(25, items.size)

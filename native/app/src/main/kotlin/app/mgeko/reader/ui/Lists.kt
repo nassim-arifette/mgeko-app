@@ -1,6 +1,7 @@
 package app.mgeko.reader.ui
 
 import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -60,6 +61,7 @@ import app.mgeko.reader.site.BrowseFilters
 import app.mgeko.reader.site.Catalogue
 import app.mgeko.reader.site.MangaCard
 import app.mgeko.reader.site.SiteJson
+import app.mgeko.reader.site.tagValue
 import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -105,6 +107,7 @@ fun HomeScreen(
             section("fresh") { app.site.browse(BrowseFilters(sort = "recently_added", safeMode = safe)).items.take(15) }
             section("top") { app.site.browse(BrowseFilters(sort = "rating", safeMode = safe)).items.take(15) }
             section("latest") { app.site.browse(BrowseFilters(safeMode = safe)).items.take(18) }
+            section("hot") { app.site.hotChapters().take(18) }
         }
         refreshing = false
         if (period == "1d") kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -115,6 +118,7 @@ fun HomeScreen(
     val history by app.db.history().watch().collectAsState(emptyList())
     val library by app.db.library().watch().collectAsState(emptyList())
     var forYou by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
+    var hot by rememberSaveable { mutableStateOf(false) }
     // Recomputed when the library changes, so the section appears right after a backup import.
     LaunchedEffect(library.size, history.size, attempt) {
         forYou = runCatching { app.recommender.forYou() }.onFailure { app.log.add("recommend", it) }.getOrDefault(forYou)
@@ -192,8 +196,16 @@ fun HomeScreen(
                     item { SectionHead("Top rated", { app.browseRequest.value = "rating" to null; onSearch() }) }
                     item { sections["top"]?.let { strip(it, false) } ?: Waiting() }
                 }
-                item { SectionHead("Latest updates", { app.browseRequest.value = "latest" to null; onSearch() }) }
-                if (sections["latest"] == null) item { Waiting() }
+                val feed = if (hot) "hot" else "latest"
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Section("Latest updates") }
+                        FilterChip(!hot, { hot = false }, { Text("Updates") }, Modifier.padding(top = 10.dp, end = 8.dp))
+                        FilterChip(hot, { hot = true }, { Text("Hot chaps") }, Modifier.padding(top = 10.dp, end = 4.dp))
+                        TextButton({ app.browseRequest.value = "latest" to null; onSearch() }, Modifier.padding(top = 8.dp)) { Text("See all") }
+                    }
+                }
+                if (sections[feed] == null) item { Waiting() }
                 failed?.let { m ->
                     item {
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -202,9 +214,9 @@ fun HomeScreen(
                         }
                     }
                 }
-                items(sections["latest"].orEmpty().chunked(3)) { row ->
+                items(sections[feed].orEmpty().chunked(3)) { row ->
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        for (m in row) Box(Modifier.weight(1f)) { MangaTile(m.title, m.cover, m.latest ?: stars(m.rating)) { onManga(m.slug) } }
+                        for (m in row) Box(Modifier.weight(1f)) { MangaTile(m.title, m.cover, listOfNotNull(m.latest ?: stars(m.rating), if (hot) m.views?.let { "♥ $it" } else null).joinToString(" · ")) { onManga(m.slug) } }
                         repeat(3 - row.size) { Box(Modifier.weight(1f)) }
                     }
                 }
@@ -243,20 +255,21 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var total by remember { mutableIntStateOf(0) }
     var minChapters by rememberSaveable { mutableIntStateOf(0) }
+    var tags by rememberSaveable { mutableStateOf(listOf<String>()) }
     val recent by app.prefs.recentSearches.collectAsState()
     val open = { slug: String -> if (query.isNotBlank()) scope.launch { app.prefs.pushRecentSearch(query) }; onManga(slug) }
-    fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, excludeGenres = excluded, safeMode = app.prefs.settings.value.safeMode, minChapters = minChapters)
+    fun filters() = BrowseFilters(q = query.trim(), sort = sort, type = type, status = status, includeGenres = genres, excludeGenres = excluded, safeMode = app.prefs.settings.value.safeMode, minChapters = minChapters, tags = tags.map(::tagValue))
 
     val request by app.browseRequest.collectAsState()
     LaunchedEffect(request) {
         val (wantedSort, genre) = request ?: return@LaunchedEffect
         app.browseRequest.value = null
-        query = ""; type = ""; status = ""; excluded = emptyList(); minChapters = 0
+        query = ""; type = ""; status = ""; excluded = emptyList(); minChapters = 0; tags = emptyList()
         sort = wantedSort
         genres = listOfNotNull(genre)
         grid.scrollToItem(0)
     }
-    LaunchedEffect(query, sort, type, status, genres, excluded, minChapters) {
+    LaunchedEffect(query, sort, type, status, genres, excluded, minChapters, tags) {
         if (query.isNotEmpty()) delay(350)
         state = Load.Busy
         state = try {
@@ -283,7 +296,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     }
     Column {
         OutlinedTextField(query, { query = it }, placeholder = { Text("Search series") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
-        val active = genres.size + excluded.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1) + (if (minChapters > 0) 1 else 0)
+        val active = genres.size + excluded.size + (if (type.isEmpty()) 0 else 1) + (if (status.isEmpty()) 0 else 1) + (if (minChapters > 0) 1 else 0) + tags.size
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(active > 0, { showFilters = true }, { Text(if (active > 0) "Filters · $active" else "Filters") })
             FilterChip(false, { showFilters = true }, { Text(Catalogue.SORTS.firstOrNull { it.first == sort }?.second ?: "Sort") })
@@ -297,6 +310,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
             if (type.isNotEmpty()) chip(Catalogue.TYPES.firstOrNull { it.first == type }?.second ?: type) { type = "" }
             if (status.isNotEmpty()) chip(Catalogue.STATUSES.firstOrNull { it.first == status }?.second ?: status) { status = "" }
             if (minChapters > 0) chip("$minChapters+ chapters") { minChapters = 0 }
+            for (t in tags) chip("# $t") { tags = tags - t }
             for (g in genres) chip(g) { genres = genres - g }
             for (g in excluded) chip("− $g") { excluded = excluded - g }
         }
@@ -320,8 +334,24 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
                         }
                     }, { Text(if (g in excluded) "Not $g" else g) })
                 }
+                // Tags are looked up on the site by name; several tags must all match.
+                var term by remember { mutableStateOf("") }
+                var found by remember { mutableStateOf<List<String>>(emptyList()) }
+                LaunchedEffect(term) {
+                    found = emptyList()
+                    if (term.trim().length < 2) return@LaunchedEffect
+                    delay(300)
+                    found = runCatching { app.site.tags(term.trim()) }.getOrDefault(emptyList())
+                }
+                Text("Tags", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                // Above the field: the keyboard covers what is under it.
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (t in tags) FilterChip(true, { tags = tags - t }, { Text("# $t") })
+                    for (t in found.filter { it !in tags }.take(12)) FilterChip(false, { tags = tags + t; term = "" }, { Text(t) })
+                }
+                OutlinedTextField(term, { term = it }, placeholder = { Text("Search a tag: system, regression, OP MC…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    androidx.compose.material3.OutlinedButton({ sort = "latest"; type = ""; status = ""; genres = emptyList(); excluded = emptyList(); minChapters = 0 }, Modifier.weight(1f)) { Text("Reset") }
+                    androidx.compose.material3.OutlinedButton({ sort = "latest"; type = ""; status = ""; genres = emptyList(); excluded = emptyList(); minChapters = 0; tags = emptyList() }, Modifier.weight(1f)) { Text("Reset") }
                     androidx.compose.material3.Button({ showFilters = false }, Modifier.weight(1f)) { Text("Apply") }
                 }
             }
@@ -347,8 +377,9 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
     val entries by app.db.library().watch().collectAsState(emptyList())
     val read by app.db.read().watchAll().collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
-    var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val toast = { text: String -> android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show() }
     val readIds = remember(read) { read.mapTo(HashSet()) { it.chapterId } }
     var sort by rememberSaveable { mutableStateOf("unread") }
     val shown = remember(entries, query, readIds, sort) {
@@ -361,27 +392,29 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
             },
         )
     }
-    val refresh: suspend () -> Unit = {
-        refreshing = true
+    val progress by app.repo.syncing.collectAsState()
+    val refreshing = progress != null
+    var pulled by remember { mutableStateOf(false) }
+    val refresh: () -> Unit = {
         app.libraryRefreshedAt = System.currentTimeMillis()
         // On the app scope: leaving the tab does not stop the check half way.
         app.scope.launch {
-            // Signed in: the account's bookmarks come first, so series added on the site show up here by themselves.
-            if (app.prefs.user.value != null) runCatching { app.repo.importBookmarks() }.onFailure { app.log.add("bookmarks.import", it) }
-            app.repo.refreshLibrary({ app.log.add("library.refresh", it) })
-        }.join()
-        refreshing = false
+            val problem = app.repo.sync { where, e -> app.log.add(where, e) }
+            pulled = false
+            if (problem != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(problem) }
+        }
     }
     // Opening the tab checks for new chapters, unless that was done in the last few minutes.
     LaunchedEffect(Unit) { if (System.currentTimeMillis() - app.libraryRefreshedAt > 5 * 60_000L) refresh() }
-    PullToRefreshBox(refreshing, { scope.launch { refresh() } }) {
+    PullToRefreshBox(pulled && refreshing, { pulled = true; refresh() }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     query, { query = it }, placeholder = { Text("Search your library") }, singleLine = true, modifier = Modifier.weight(1f),
                     trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, "Clear search") } },
                 )
-                IconButton({ scope.launch { refresh() } }, enabled = !refreshing) { Icon(Icons.Outlined.Refresh, "Check for new chapters") }
+                if (refreshing) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+                else IconButton(refresh) { Icon(Icons.Outlined.Refresh, "Check for new chapters") }
             }
             if (entries.isEmpty()) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !importing, onClick = {
@@ -389,10 +422,13 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                         importing = true
                         imported = runCatching { "${app.repo.importBookmarks()} new series added" }.getOrElse { app.log.add("bookmarks.import", it); message(it) }
                         importing = false
+                        // The imported series have no chapter yet: look them up right away.
+                        refresh()
                     }
                 }) { Text(if (importing) "Importing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks") }
                 imported?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            if (refreshing && entries.isNotEmpty()) Text(if (progress.isNullOrEmpty()) "Syncing bookmarks…" else "Checking new chapters · $progress", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, bottom = 4.dp))
             if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("unread" to "Unread first", "updated" to "Updated", "added" to "Added", "az" to "A–Z")) { (id, label) -> FilterChip(sort == id, { sort = id }, { Text(label) }) }
             }
