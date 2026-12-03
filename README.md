@@ -4,9 +4,10 @@ Unofficial Android reader for [mgeko.cc](https://www.mgeko.cc), built with Vite,
 
 - Home (trending, new, top rated, latest updates), browse with search, sort, filters and genres.
 - Series pages with chapters and series comments; reader (vertical or page by page, LTR/RTL, zoom) with chapter comments and reactions under the last page.
-- Library with unread counters, history, offline downloads (app storage or `Documents/Mgeko`, optional Wi-Fi only).
+- Searchable library showing the latest chapter, its age and a New badge, history, offline downloads (app storage or `Documents/Mgeko`, optional Wi-Fi only).
 - mgeko account: sign in / sign up, two-way sync of bookmarks and viewed chapters, comment notifications, rating, profile.
-- Android notifications for new chapters, file backup / restore, in-app update check, tablet layout.
+- Android notifications for new chapters, file backup / restore, in-app updates from GitHub releases, tablet layout.
+- Tracking: export of your progress as a MyAnimeList list file (also imported by AniList and Kitsu), and optional direct progress sync to AniList, MyAnimeList and Kitsu.
 
 ## Site requests used
 

@@ -7,7 +7,7 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
-// The app version lives in package.json only: "1.8.1" gives versionName "1.8.1" and versionCode 10801.
+// The app version lives in package.json only: "2.0.0" gives versionName "2.0.0" and versionCode 20000.
 def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version as String
 def versionMatch = appVersion =~ /^(\d+)\.(\d+)\.(\d+)/
 if (!versionMatch.find()) {
