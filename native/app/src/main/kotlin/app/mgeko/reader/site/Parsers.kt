@@ -1,0 +1,284 @@
+package app.mgeko.reader.site
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.TextNode
+import java.net.URLEncoder
+import java.util.Calendar
+import java.util.TimeZone
+
+const val SITE = "https://www.mgeko.cc"
+const val IMG_HOST = "https://imgsrv5.com"
+const val IMG_FALLBACK_HOST = "https://images.mgeko.cc"
+private const val COVER_BASE = "$IMG_HOST/avatar/288x412"
+
+val SiteJson = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true; explicitNulls = false }
+
+private val WS = Regex("\\s+")
+private val MANGA_HREF = Regex("/manga/([^/?#]+)")
+private val READER_HREF = Regex("/reader/[a-z]+/([^/?#]+)")
+private val NOT_NUM = Regex("[^\\d.]")
+
+internal fun txt(el: Element?): String = el?.text()?.replace(WS, " ")?.trim().orEmpty()
+
+fun mangaSlugFromHref(href: String?): String? = href?.let { MANGA_HREF.find(it)?.groupValues?.get(1) }
+
+fun chapterIdFromHref(href: String?): String? = href?.let { READER_HREF.find(it)?.groupValues?.get(1) }
+
+/** "45-eng-li" -> "Chapter 45", "44-5-eng-li" -> "Chapter 44.5". */
+fun chapterLabel(raw: String): String {
+    var s = raw.trim()
+        .replace(Regex("^.*-chapter-"), "")
+        .replace(Regex("(-eng)?(-li)?$", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("-eng-?.*$", RegexOption.IGNORE_CASE), "")
+    if (Regex("^\\d+(-\\d+)?$").matches(s)) return "Chapter " + s.replaceFirst("-", ".")
+    s = s.replace("-", " ").trim()
+    return if (s.isEmpty()) raw else s.replaceFirstChar { it.uppercaseChar() }
+}
+
+fun absCover(src: String?): String = when {
+    src.isNullOrEmpty() -> ""
+    src.startsWith("http") -> src
+    src.startsWith("/media/") -> COVER_BASE + src
+    else -> SITE + src
+}
+
+internal fun imgSrc(img: Element?): String {
+    if (img == null) return ""
+    val ds = img.attr("data-src")
+    return absCover(if (ds.isNotEmpty() && !ds.contains("placeholder")) ds else img.attr("src"))
+}
+
+private fun ratingOf(s: String): Double? = s.replace(NOT_NUM, "").toDoubleOrNull()
+
+fun withFallbackHost(url: String): String = if (url.startsWith(IMG_HOST)) IMG_FALLBACK_HOST + url.substring(IMG_HOST.length) else url
+
+// ---- Catalogue -------------------------------------------------------------------------------------------------------------
+
+@Serializable
+private data class MostViewedResponse(val manga: List<Item> = emptyList()) {
+    @Serializable
+    data class Item(
+        val name: String = "",
+        val slug: String = "",
+        @SerialName("cover_url") val coverUrl: String = "",
+        @SerialName("latest_chapter") val latestChapter: String = "",
+        @SerialName("last_updated") val lastUpdated: String = "",
+        val rating: Double? = null,
+    )
+}
+
+fun parseMostViewed(json: String): List<MangaCard> = SiteJson.decodeFromString<MostViewedResponse>(json).manga.map {
+    MangaCard(it.slug, it.name, absCover(it.coverUrl), latest = chapterLabel(it.latestChapter), rating = it.rating, updated = it.lastUpdated)
+}
+
+private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+fun browseQuery(f: BrowseFilters, page: Int): String = buildList {
+    add("page=$page")
+    add("sort=" + enc(f.sort.ifEmpty { "latest" }))
+    if (f.q.isNotEmpty()) add("q=" + enc(f.q))
+    if (f.type.isNotEmpty()) add("type=" + enc(f.type))
+    if (f.status.isNotEmpty()) add("status=" + enc(f.status))
+    if (f.includeGenres.isNotEmpty()) add("include_genres=" + enc(f.includeGenres.joinToString(",")))
+    if (f.excludeGenres.isNotEmpty()) add("exclude_genres=" + enc(f.excludeGenres.joinToString(",")))
+    add("safe_mode=" + if (f.safeMode) "1" else "0")
+}.joinToString("&")
+
+@Serializable
+private data class BrowseResponse(
+    @SerialName("results_html") val resultsHtml: String = "",
+    val page: Int = 1,
+    @SerialName("num_pages") val numPages: Int = 1,
+    @SerialName("total_results") val totalResults: Int = 0,
+)
+
+/** Cards of the `results_html` fragment returned by `/browse-comics/data/`. */
+fun parseBrowseCards(html: String): List<MangaCard> = Jsoup.parse(html).select("article.comic-card").mapNotNull { card ->
+    val a = card.selectFirst(".comic-card__title a") ?: card.selectFirst("a[href*=/manga/]")
+    val slug = mangaSlugFromHref(a?.attr("href")) ?: return@mapNotNull null
+    MangaCard(
+        slug = slug,
+        title = txt(a),
+        cover = imgSrc(card.selectFirst(".comic-card__cover img")),
+        description = txt(card.selectFirst(".comic-card__description")),
+        badge = txt(card.selectFirst(".comic-card__badge")).ifEmpty { null },
+        rating = ratingOf(txt(card.selectFirst(".comic-card__stat--rating"))),
+        views = txt(card.selectFirst(".stat-weekly")).ifEmpty { null },
+        latest = txt(card.selectFirst(".comic-card__meta")).ifEmpty { null },
+    )
+}
+
+fun parseBrowse(json: String): BrowsePage {
+    val d = SiteJson.decodeFromString<BrowseResponse>(json)
+    return BrowsePage(parseBrowseCards(d.resultsHtml), d.page, d.numPages, d.totalResults)
+}
+
+/** Results of the `/autocomplete` HTML fragment. */
+fun parseSuggest(html: String): List<MangaCard> = Jsoup.parse(html).select("li.novel-item a[href*=/manga/]").mapNotNull { a ->
+    val slug = mangaSlugFromHref(a.attr("href")) ?: return@mapNotNull null
+    MangaCard(
+        slug = slug,
+        title = a.attr("title").ifEmpty { txt(a.selectFirst(".novel-title")) },
+        cover = imgSrc(a.selectFirst("img")),
+        rating = ratingOf(txt(a.selectFirst(".novel-stats span[style]"))),
+        latest = txt(a.selectFirst(".novel-stats strong")).ifEmpty { null },
+    )
+}
+
+/** Latest chapter releases listed on `/jumbo/manga/` (one card per updated series, newest first). */
+fun parseLatestReleases(html: String): List<MangaCard> {
+    val seen = HashSet<String>()
+    return Jsoup.parse(html).select("ul.novel-list.chapters li.novel-item a[href*=/manga/]").mapNotNull { a ->
+        val slug = mangaSlugFromHref(a.attr("href")) ?: return@mapNotNull null
+        if (!seen.add(slug)) return@mapNotNull null
+        val latest = txt(a.selectFirst(".chapter-title")).replace(Regex("^chapter\\s+", RegexOption.IGNORE_CASE), "")
+        MangaCard(
+            slug = slug,
+            title = txt(a.selectFirst(".novel-title")).ifEmpty { a.attr("title").ifEmpty { slug } },
+            cover = imgSrc(a.selectFirst("img")),
+            latest = if (latest.isEmpty()) null else chapterLabel(latest),
+            rating = ratingOf(txt(a.selectFirst(".score"))),
+            badge = txt(a.selectFirst(".status")).ifEmpty { null },
+            updated = txt(a.selectFirst(".novel-stats span")).replace(Regex("^.*?added\\s+", RegexOption.IGNORE_CASE), "").ifEmpty { null },
+        )
+    }
+}
+
+@Serializable
+private data class RecommendationResponse(val data: List<Item>? = null) {
+    @Serializable
+    data class Item(
+        @SerialName("manga_name") val name: String = "",
+        @SerialName("manga_cover") val cover: String = "",
+        @SerialName("manga_slug") val slug: String = "",
+    )
+}
+
+fun parseRecommendations(json: String): List<MangaCard> =
+    SiteJson.decodeFromString<RecommendationResponse>(json).data.orEmpty().filter { it.slug.isNotEmpty() }.map { MangaCard(it.slug, it.name, absCover(it.cover)) }
+
+// ---- Series ----------------------------------------------------------------------------------------------------------------
+
+/** Parses a series page; `chaptersHtml` is the `/all-chapters/` page (falls back to the list embedded in the series page). */
+fun parseManga(slug: String, html: String, chaptersHtml: String? = null): MangaDetail {
+    val doc = Jsoup.parse(html)
+    doc.select(".header-stats i, .header-stats .material-icons").remove()
+    val stats = doc.select(".header-stats span").map { txt(it.selectFirst("small")).lowercase() to txt(it.selectFirst("strong")) }
+    fun stat(l: String) = stats.firstOrNull { it.first.startsWith(l) }?.second.orEmpty()
+
+    var summary = doc.selectFirst("p.description")?.let { p ->
+        p.select("br").forEach { it.replaceWith(TextNode("\n")) }
+        p.wholeText()
+    }.orEmpty()
+    val idx = summary.indexOf("The Summary is")
+    if (idx >= 0) summary = summary.substring(idx + "The Summary is".length)
+    summary = summary.lines().joinToString("\n") { it.replace(Regex("[ \\t]+"), " ").trim() }.replace(Regex("\\n{2,}"), "\n\n").trim()
+
+    val author = txt(doc.selectFirst("[itemprop=author]"))
+    val readCount = Regex("readedCount\\s*:\\s*(\\d+)").find(html)?.groupValues?.get(1)?.toIntOrNull()
+    val chapters = if (chaptersHtml != null) parseChapters(chaptersHtml) else {
+        // The list embedded in the series page shows an "eye" on every chapter even when signed out: not an account marker then.
+        parseChapters(doc).let { l -> if (readCount == null) l.map { it.copy(viewed = null) } else l }
+    }
+    return MangaDetail(
+        slug = slug,
+        commentSlug = (Regex("CallComments\\(\\s*1\\s*,\\s*'([^']+)'").find(html) ?: Regex("submitComment\\('([^']+)'").find(html))?.groupValues?.get(1),
+        id = Regex("manga_id['\"]?\\s*:\\s*(\\d+)").find(html)?.groupValues?.get(1)?.toLongOrNull(),
+        title = txt(doc.selectFirst("h1.novel-title")).ifEmpty { slug },
+        altTitle = txt(doc.selectFirst("h2.alternative-title")),
+        author = if (author.equals("updating", ignoreCase = true)) "" else author,
+        cover = imgSrc(doc.selectFirst("figure.cover img")),
+        rating = doc.selectFirst("meta[itemprop=ratingValue]")?.attr("content")?.toDoubleOrNull(),
+        ratingCount = doc.selectFirst("meta[itemprop=ratingCount]")?.attr("content")?.toDoubleOrNull()?.toInt(),
+        status = stat("status"),
+        views = stat("views"),
+        bookmarks = stat("bookmarked"),
+        genres = doc.select(".categories a").map { txt(it) }.filter { it.isNotEmpty() },
+        summary = summary,
+        lastUpdate = txt(doc.selectFirst(".updinfo strong")),
+        readCount = readCount,
+        chapters = chapters,
+    )
+}
+
+/** Chapter list of a series or `/all-chapters/` page, newest first. */
+fun parseChapters(html: String): List<Chapter> = parseChapters(Jsoup.parse(html))
+
+private fun parseChapters(doc: Document): List<Chapter> {
+    val seen = HashSet<String>()
+    val out = ArrayList<Chapter>()
+    for (li in doc.select("ul.chapter-list li")) {
+        val id = chapterIdFromHref(li.selectFirst("a")?.attr("href")) ?: continue
+        if (!seen.add(id)) continue
+        // Signed-out and signed-in pages use different markup; the order number is the site's global chapter id.
+        val time = li.selectFirst("time")
+        val num = (li.selectFirst(".chapter-number")?.childNodes()?.firstOrNull() as? TextNode)?.text()?.trim()
+        val viewId = li.selectFirst("[onclick*=changeViewStatus]")?.attr("onclick")?.let { Regex("(\\d+)\\s*\\)").find(it)?.groupValues?.get(1) }
+        val eye = li.selectFirst(".vieweye")
+        out += Chapter(
+            id = id,
+            name = chapterLabel(txt(li.selectFirst(".chapter-title")).ifEmpty { num.orEmpty().ifEmpty { id } }),
+            date = time?.attr("datetime").orEmpty(),
+            ago = txt(time).ifEmpty { txt(li.selectFirst(".chapter-stats")) },
+            order = li.attr("data-orderno").toLongOrNull()?.takeIf { it != 0L } ?: viewId?.toLongOrNull() ?: 0L,
+            viewed = eye?.let { !it.hasClass("fa-eye-slash") },
+        )
+    }
+    out.sortByDescending { it.order }
+    return out
+}
+
+private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+private val UNIT_MS = mapOf("minute" to 60_000L, "hour" to 3_600_000L, "day" to 86_400_000L, "week" to 604_800_000L, "month" to 2_592_000_000L, "year" to 31_536_000_000L)
+
+/** Parses the site's chapter dates ("Nov. 28, 2026, 10:16 p.m.", "May 3, 2026, noon") to epoch ms (0 if unknown). */
+fun chapterTime(date: String, ago: String, now: Long = System.currentTimeMillis()): Long {
+    val m = Regex("^([A-Za-z]+)\\.?\\s+(\\d{1,2}),\\s+(\\d{4})(?:,\\s+(.+))?$").find(date) ?: return relativeTime(ago, now)
+    val mon = MONTHS.indexOf(m.groupValues[1].take(3).lowercase())
+    if (mon < 0) return 0
+    var h = 0
+    var min = 0
+    val t = m.groupValues[4].lowercase()
+    if (t == "noon") h = 12 else Regex("^(\\d{1,2})(?::(\\d{2}))?\\s*([ap])\\.?m\\.?$").find(t)?.let {
+        h = it.groupValues[1].toInt() % 12 + if (it.groupValues[3] == "p") 12 else 0
+        min = it.groupValues[2].toIntOrNull() ?: 0
+    }
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(m.groupValues[3].toInt(), mon, m.groupValues[2].toInt(), h, min)
+    }.timeInMillis
+}
+
+/** "1 week, 2 days" -> approximate epoch ms (0 if unknown). */
+private fun relativeTime(s: String, now: Long): Long {
+    val ms = Regex("(\\d+)\\s*(minute|hour|day|week|month|year)s?", RegexOption.IGNORE_CASE).findAll(s)
+        .sumOf { it.groupValues[1].toLong() * UNIT_MS.getValue(it.groupValues[2].lowercase()) }
+    return if (ms > 0) now - ms else 0
+}
+
+// ---- Reader ----------------------------------------------------------------------------------------------------------------
+
+/** Parses a `/reader/en/{id}/` page. */
+fun parseChapter(id: String, html: String): ChapterData {
+    val doc = Jsoup.parse(html)
+    val pages = doc.select("#chapter-reader img")
+        .map { it.attr("data-src").ifEmpty { it.attr("src") } }
+        .filter { it.startsWith("http") && !it.contains("/static/") }
+        .distinct()
+    val titleLink = doc.selectFirst("h1 a[href*=/manga/]") ?: doc.selectFirst("a.navChapter")
+    return ChapterData(
+        id = id,
+        numericId = Regex("chapter_id\\s*:\\s*(\\d+)").find(html)?.groupValues?.get(1)?.toLongOrNull(),
+        mangaSlug = mangaSlugFromHref(titleLink?.attr("href")).orEmpty(),
+        mangaTitle = titleLink?.attr("title").orEmpty().ifEmpty { txt(titleLink) },
+        name = chapterLabel(id),
+        pages = pages,
+        prev = chapterIdFromHref(doc.selectFirst("a.chnav.prev")?.attr("href")),
+        next = chapterIdFromHref(doc.selectFirst("a.chnav.next")?.attr("href")),
+    )
+}
