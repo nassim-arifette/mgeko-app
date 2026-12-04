@@ -187,8 +187,10 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                     Row(Modifier.statusBarsPadding().padding(start = 14.dp, end = 14.dp, top = 18.dp, bottom = 14.dp)) {
                         Cover(d.cover, Modifier.width(118.dp))
                         Column(Modifier.padding(start = 14.dp)) {
-                            Text(d.title, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                            if (d.altTitle.isNotEmpty()) Text(d.altTitle, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                            // A tap shows the title and the alternative titles in full, another one folds them back.
+                            var fullTitles by rememberSaveable { mutableStateOf(false) }
+                            Text(d.title, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp, maxLines = if (fullTitles) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { fullTitles = !fullTitles })
+                            if (d.altTitle.isNotEmpty()) Text(d.altTitle, fontSize = 12.sp, lineHeight = 15.sp, maxLines = if (fullTitles) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).clickable { fullTitles = !fullTitles })
                             if (d.author.isNotEmpty()) Text(d.author, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (d.rating != null) Row(
