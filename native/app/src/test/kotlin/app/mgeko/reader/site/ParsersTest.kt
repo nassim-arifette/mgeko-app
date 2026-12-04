@@ -18,8 +18,10 @@ class ParsersTest {
     fun ratingOnly() {
         val html = fixture("series.html")
         assertEquals(parseManga(SLUG, html).rating, parseRating(html))
+        assertEquals(parseManga(SLUG, html).rating, parseRating(okio.Buffer().writeUtf8(html)))
         val wolf = fixture("series-wolf.html")
         assertEquals(parseManga("7ln9-the-wolf-s-forest", wolf).rating, parseRating(wolf))
+        assertEquals(parseManga("7ln9-the-wolf-s-forest", wolf).rating, parseRating(okio.Buffer().writeUtf8(wolf)))
         assertEquals(4.7, parseRating("""<meta itemprop="ratingValue" content="4.7">"""))
         assertEquals(3.8, parseRating("""<meta content='3.8' itemprop='ratingValue'>"""))
         assertNull(parseRating("<html><body>no rating</body></html>"))

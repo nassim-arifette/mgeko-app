@@ -46,8 +46,13 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
      * were deleted on the site. The bookmark page names the latest chapter of each series, its age and whether the
      * account viewed it, so these series need no page of their own. Returns how many were new and the series covered.
      */
-    private suspend fun syncBookmarks(onProgress: (Int, Int) -> Unit = { _, _ -> }): Pair<Int, Set<String>> {
-        val remote = site.remoteBookmarks(onProgress)
+    private suspend fun syncBookmarks(
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onPage: (List<MangaCard>) -> Unit = {},
+        prefetchedRatings: Map<String, Double> = emptyMap(),
+        writtenRatings: MutableSet<String>? = null,
+    ): Pair<Int, Set<String>> {
+        val remote = site.remoteBookmarks(onProgress, onPage)
         val have = db.library().all().associateBy { it.slug }
         val alreadyRead = db.read().all().mapTo(HashSet()) { it.slug to it.chapterId }
         val now = System.currentTimeMillis()
@@ -57,6 +62,12 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
         for (m in remote) {
             val old = have[m.slug]
             var e = (old ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now)).copy(remote = true)
+            if (e.rating == null) {
+                prefetchedRatings[m.slug]?.let { r ->
+                    e = e.copy(rating = r)
+                    writtenRatings?.add(m.slug)
+                }
+            }
             if (m.latestId != null) {
                 covered += m.slug
                 if (m.latestId != e.latestId || e.latestAt == null) e = e.copy(
@@ -87,8 +98,9 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     private val syncLock = kotlinx.coroutines.sync.Mutex()
 
     /**
-     * Account bookmarks, then new chapters. Only one runs at a time; a second call returns at once. Returns a short
-     * message when something went wrong, null otherwise.
+     * Account bookmarks, new chapters, and missing ratings. Ratings for unrated series are pipelined while bookmark
+     * pages arrive (64-way cookieless streaming workers) so cold imports overlap both phases. Only one sync runs at a
+     * time; a second call returns at once. Returns a short message when something went wrong, null otherwise.
      */
     suspend fun sync(onError: (String, Throwable) -> Unit): String? {
         if (!syncLock.tryLock()) return null
@@ -96,24 +108,132 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
             syncing.value = ""
             var problem: String? = null
             var covered = emptySet<String>()
-            if (prefs.user.value != null) {
-                try {
-                    covered = syncBookmarks { done, total -> syncing.value = "Syncing bookmarks · $done / $total" }.second
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    onError("bookmarks.import", e)
-                    // No network: the series pages would fail the same way, one by one.
-                    if (e is java.io.IOException) return "Offline: library not refreshed"
-                    problem = "Account sync failed"
+            val alreadyRated = db.library().ratedSlugs().toHashSet()
+            val ratingQueue = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val queued = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            val fetchedRatings = java.util.concurrent.ConcurrentHashMap<String, Double>()
+            val writtenRatings = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            val ratingTotal = java.util.concurrent.atomic.AtomicInteger(0)
+            val ratingDone = java.util.concurrent.atomic.AtomicInteger(0)
+            val ratingErrors = java.util.concurrent.atomic.AtomicInteger(0)
+            val dbReady = java.util.concurrent.atomic.AtomicBoolean(false)
+            val showRatingProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+            val stopRatings = java.util.concurrent.atomic.AtomicBoolean(false)
+            val pending = ArrayList<Pair<String, Double>>(100)
+            var flushedOnce = false
+            val lock = Any()
+            suspend fun flush(force: Boolean) {
+                val batch = synchronized(lock) {
+                    val threshold = if (flushedOnce) 100 else 24
+                    if (pending.isEmpty() || (!force && pending.size < threshold)) null
+                    else {
+                        flushedOnce = true
+                        pending.toList().also { pending.clear() }
+                    }
+                }
+                if (batch != null) db.library().setRatings(batch)
+            }
+            fun enqueueRating(slug: String) {
+                if (slug !in alreadyRated && queued.add(slug)) {
+                    ratingTotal.incrementAndGet()
+                    ratingQueue.trySend(slug)
                 }
             }
-            val failed = refreshLibrary(covered) { done, total -> syncing.value = "Checking new chapters · $done / $total" }
-            if (failed != null) {
-                onError("library.refresh", failed)
-                problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
+            kotlinx.coroutines.coroutineScope {
+                val ratingJob = launch {
+                    try {
+                        kotlinx.coroutines.coroutineScope {
+                            repeat(64) {
+                                launch {
+                                    for (slug in ratingQueue) {
+                                        if (stopRatings.get()) continue
+                                        try {
+                                            val r = site.rating(slug) ?: 0.0
+                                            fetchedRatings[slug] = r
+                                            if (dbReady.get()) {
+                                                synchronized(lock) { pending += slug to r }
+                                                flush(false)
+                                            }
+                                        } catch (x: kotlinx.coroutines.CancellationException) {
+                                            throw x
+                                        } catch (x: app.mgeko.reader.site.HttpError) {
+                                            if (x.status == 404) {
+                                                fetchedRatings[slug] = 0.0
+                                                if (dbReady.get()) {
+                                                    synchronized(lock) { pending += slug to 0.0 }
+                                                    flush(false)
+                                                }
+                                            } else {
+                                                stopRatings.set(true)
+                                            }
+                                        } catch (_: java.io.IOException) {
+                                            stopRatings.set(true)
+                                        } catch (_: Exception) {
+                                            if (ratingErrors.incrementAndGet() >= 5) stopRatings.set(true)
+                                        }
+                                        val n = ratingDone.incrementAndGet()
+                                        val tot = ratingTotal.get()
+                                        if (showRatingProgress.get() && (n == tot || n % 25 == 0)) {
+                                            syncing.value = "Loading ratings · $n / $tot"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        if (dbReady.get()) {
+                            synchronized(lock) {
+                                for ((slug, r) in fetchedRatings) if (writtenRatings.add(slug)) pending += slug to r
+                            }
+                            flush(true)
+                        }
+                    }
+                }
+                if (prefs.user.value != null) {
+                    try {
+                        covered = syncBookmarks(
+                            onProgress = { done, total -> syncing.value = "Syncing bookmarks · $done / $total" },
+                            onPage = { cards -> for (m in cards) enqueueRating(m.slug) },
+                            prefetchedRatings = fetchedRatings,
+                            writtenRatings = writtenRatings,
+                        ).second
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        ratingQueue.close()
+                        ratingJob.cancel()
+                        throw e
+                    } catch (e: Exception) {
+                        onError("bookmarks.import", e)
+                        // No network: the series pages would fail the same way, one by one.
+                        if (e is java.io.IOException) {
+                            stopRatings.set(true)
+                            ratingQueue.close()
+                            ratingJob.cancel()
+                            problem = "Offline: library not refreshed"
+                        } else {
+                            problem = "Account sync failed"
+                        }
+                    }
+                }
+                if (problem == null) {
+                    val failed = refreshLibrary(covered) { done, total -> syncing.value = "Checking new chapters · $done / $total" }
+                    if (failed != null) {
+                        onError("library.refresh", failed)
+                        problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
+                    }
+                }
+                if (problem == null) {
+                    dbReady.set(true)
+                    for (slug in db.library().unrated()) enqueueRating(slug)
+                    showRatingProgress.set(true)
+                    val done = ratingDone.get()
+                    val tot = ratingTotal.get()
+                    if (tot > done) syncing.value = "Loading ratings · $done / $tot"
+                } else {
+                    stopRatings.set(true)
+                }
+                ratingQueue.close()
+                ratingJob.join()
             }
-            if (problem == null) fillRatings()
             return problem
         } finally {
             syncing.value = null
@@ -155,51 +275,6 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     }
 
     private class Stopped(cause: Throwable) : RuntimeException(cause)
-
-    /**
-     * The bookmark page has no rating, so unrated series fetch only `/manga/{slug}/` once, most recently updated first,
-     * with batched DB writes. Series without a rating on the site are stored as 0.0 so they are not re-fetched.
-     */
-    private suspend fun fillRatings() {
-        val todo = db.library().unrated()
-        if (todo.isEmpty()) return
-        val gate = kotlinx.coroutines.sync.Semaphore(12)
-        val done = java.util.concurrent.atomic.AtomicInteger(0)
-        val errors = java.util.concurrent.atomic.AtomicInteger(0)
-        val pending = ArrayList<Pair<String, Double>>(40)
-        val lock = Any()
-        suspend fun flush(force: Boolean) {
-            val batch = synchronized(lock) {
-                if (pending.isEmpty() || (!force && pending.size < 40)) null
-                else pending.toList().also { pending.clear() }
-            }
-            if (batch != null) db.library().setRatings(batch)
-        }
-        try {
-            kotlinx.coroutines.coroutineScope {
-                for (slug in todo) launch {
-                    gate.acquire()
-                    try {
-                        val r = site.rating(slug) ?: 0.0
-                        synchronized(lock) { pending += slug to r }
-                        flush(false)
-                    } catch (x: kotlinx.coroutines.CancellationException) {
-                        throw x
-                    } catch (x: java.io.IOException) {
-                        throw Stopped(x)
-                    } catch (x: Exception) {
-                        if (errors.incrementAndGet() >= 5) throw Stopped(x)
-                    } finally {
-                        gate.release()
-                    }
-                    syncing.value = "Loading ratings · ${done.incrementAndGet()} / ${todo.size}"
-                }
-            }
-        } catch (_: Stopped) {
-        } finally {
-            flush(true)
-        }
-    }
 
     suspend fun setRead(d: MangaDetail, chapterIds: List<String>, read: Boolean) {
         if (read) db.read().add(chapterIds.map { ReadChapter(d.slug, it) }) else db.read().remove(d.slug, chapterIds)

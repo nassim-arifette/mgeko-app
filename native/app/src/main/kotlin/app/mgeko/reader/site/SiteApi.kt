@@ -82,8 +82,8 @@ class SiteApi(private val http: Http) {
         parseManga(slug, page.await(), chapters.await())
     }
 
-    /** Fetches only the series page (skipping /all-chapters/ and the HTTP cache) to read its rating. */
-    suspend fun rating(slug: String): Double? = parseRating(http.getText("/manga/$slug/", fresh = true, cacheable = false))
+    /** Fetches only the public series page (cookieless, streaming early-exit, no HTTP cache) to read its rating. */
+    suspend fun rating(slug: String): Double? = http.scanAnon("/manga/$slug/", ::parseRating)
 
     suspend fun siteRecommendations(mangaId: Long): List<MangaCard> = parseRecommendations(http.getText("/get/recommendation/?manga_id=$mangaId"))
 
@@ -173,13 +173,17 @@ class SiteApi(private val http: Http) {
     }
 
     /** Series bookmarked on the site account (all pages). */
-    suspend fun remoteBookmarks(onProgress: (Int, Int) -> Unit = { _, _ -> }): List<MangaCard> {
+    suspend fun remoteBookmarks(
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onPage: (List<MangaCard>) -> Unit = {},
+    ): List<MangaCard> {
         suspend fun page(n: Int): Pair<List<MangaCard>, Int> {
             val html = http.getText("/portal/bookmark/?page=$n", fresh = true, cacheable = false)
             return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { parseBookmarksPage(html) }
         }
         val (first, rawLast) = page(1)
         val total = minOf(rawLast, 200)
+        onPage(first)
         onProgress(1, total)
         // The first page tells how many there are; the others run in parallel over HTTP/2.
         val gate = kotlinx.coroutines.sync.Semaphore(12)
@@ -187,7 +191,10 @@ class SiteApi(private val http: Http) {
         val rest = kotlinx.coroutines.coroutineScope {
             (2..total).map { n ->
                 async {
-                    gate.withPermit { page(n).first }.also { onProgress(done.incrementAndGet(), total) }
+                    gate.withPermit { page(n).first }.also {
+                        onPage(it)
+                        onProgress(done.incrementAndGet(), total)
+                    }
                 }
             }.awaitAll()
         }

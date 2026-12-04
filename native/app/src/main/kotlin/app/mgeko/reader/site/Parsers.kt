@@ -177,12 +177,37 @@ fun parseRecommendations(json: String): List<MangaCard> =
 // ---- Series ----------------------------------------------------------------------------------------------------------------
 
 /** Parses a series page; `chaptersHtml` is the `/all-chapters/` page (falls back to the list embedded in the series page). */
-private val RATING_META_A = Regex("""<meta\b[^>]*\bitemprop=["']?ratingValue["']?[^>]*\bcontent=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-private val RATING_META_B = Regex("""<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\bitemprop=["']?ratingValue["']?""", RegexOption.IGNORE_CASE)
+private val CONTENT_ATTR = Regex("""\bcontent=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
-/** Extracts the rating out of 5 from a series page without building a full DOM. */
-fun parseRating(html: String): Double? =
-    (RATING_META_A.find(html) ?: RATING_META_B.find(html))?.groupValues?.get(1)?.trim()?.toDoubleOrNull()
+/** Extracts the rating out of 5 from a series page without building a DOM or scanning the whole page with a regex. */
+fun parseRating(html: String): Double? {
+    var from = 0
+    while (true) {
+        val idx = html.indexOf("ratingValue", from, ignoreCase = true)
+        if (idx < 0) return null
+        val start = html.lastIndexOf('<', idx)
+        val end = html.indexOf('>', idx)
+        if (start >= 0 && end > idx) {
+            val tag = html.substring(start, end + 1)
+            if (tag.startsWith("<meta", ignoreCase = true)) {
+                CONTENT_ATTR.find(tag)?.groupValues?.get(1)?.trim()?.toDoubleOrNull()?.let { return it }
+            }
+        }
+        from = idx + 11
+    }
+}
+
+/** Streaming version: stops reading as soon as `ratingValue` or the summary section is reached (~25% of the page). */
+fun parseRating(source: okio.BufferedSource): Double? {
+    while (true) {
+        val line = source.readUtf8Line() ?: return null
+        if (line.contains("ratingValue", ignoreCase = true)) {
+            parseRating(line)?.let { return it }
+        } else if (line.contains("class=\"summary\"")) {
+            return null
+        }
+    }
+}
 
 fun parseManga(slug: String, html: String, chaptersHtml: String? = null): MangaDetail {
     val doc = Jsoup.parse(html)

@@ -89,6 +89,7 @@ interface LibraryDao {
     @Query("SELECT * FROM library WHERE slug = :slug") suspend fun get(slug: String): LibraryEntry?
     @Query("SELECT EXISTS(SELECT 1 FROM library WHERE slug = :slug)") fun watchIsFavorite(slug: String): Flow<Boolean>
     @Query("SELECT slug FROM library WHERE rating IS NULL ORDER BY latestAt DESC, addedAt DESC") suspend fun unrated(): List<String>
+    @Query("SELECT slug FROM library WHERE rating IS NOT NULL") suspend fun ratedSlugs(): List<String>
     @Query("UPDATE library SET rating = :rating WHERE slug = :slug") suspend fun setRating(slug: String, rating: Double)
     @Transaction suspend fun setRatings(ratings: List<Pair<String, Double>>) {
         for ((slug, rating) in ratings) setRating(slug, rating)

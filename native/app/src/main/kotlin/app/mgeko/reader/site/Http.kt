@@ -125,14 +125,24 @@ suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
  */
 class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private val cache: HttpCacheDao) {
     private val siteUrl = SITE.toHttpUrl()
+    private val anonClient = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
     private val stale = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var expiredBefore = 0L
 
-    private suspend fun request(path: String): String {
+    private suspend fun request(path: String, c: OkHttpClient = client): String {
         val req = Request.Builder().url(SITE + path).header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8").build()
-        client.newCall(req).await().use { r ->
+        c.newCall(req).await().use { r ->
             if (r.code >= 400) throw HttpError(r.code, path)
             return withContext(Dispatchers.IO) { r.body.string() }
+        }
+    }
+
+    /** Uncached, cookieless GET for public pages: streams the body into `scan` and closes early once done. */
+    suspend fun <T> scanAnon(path: String, scan: (okio.BufferedSource) -> T): T {
+        val req = Request.Builder().url(SITE + path).header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8").build()
+        anonClient.newCall(req).await().use { r ->
+            if (r.code >= 400) throw HttpError(r.code, path)
+            return withContext(Dispatchers.IO) { scan(r.body.source()) }
         }
     }
 
