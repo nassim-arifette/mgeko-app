@@ -20,13 +20,13 @@
   <img src="docs/browse.png" width="19%" alt="Browse with filters">
 </p>
 
-Mgeko is an unofficial app. I built it for my own use and it has no link with the people who run mgeko.cc. It is free, has no ads, and collects nothing about you. The series, chapters and comments all come from the site.
+Mgeko is an unofficial app. I built it for my own use, and the people who run mgeko.cc have nothing to do with it. It is free and has no ads. It has no analytics. Everything you read in it comes from mgeko.cc, and the only other services it contacts are GitHub, to look for updates, and AniList, MyAnimeList or Kitsu for recommendations and tracking.
 
 ## What you can do with it
 
 - Read chapters by scrolling down, or page by page (left to right or right to left), with zoom.
 - Pick up where you stopped. The app remembers the page, and if you read on the website too it continues after the furthest chapter.
-- Keep a library of the series you follow. It stays in step with the bookmarks of your mgeko.cc account and marks series that have a new chapter.
+- Keep a library of the series you follow. It follows the bookmarks of your mgeko.cc account and marks the series that have a new chapter.
 - Get a phone notification when a series in your library has a new chapter.
 - Download chapters and read them without a connection.
 - Search the catalogue and filter it by genre, tag, type, status or number of chapters.
@@ -37,7 +37,7 @@ You can read without an account. The library sync, comments and ratings need a f
 
 ## Install
 
-You need an Android phone or tablet running Android 8 or later. The app is not on the Play Store, so you install it from a file. It takes about two minutes.
+You need an Android phone or tablet running Android 8 or later. The Play Store does not carry the app, so you install it from a file, which takes about two minutes.
 
 1. On your phone, open the [latest release page](https://github.com/nassim-arifette/mgeko-app/releases/latest).
 2. Under "Assets", tap the file whose name ends in `.apk` (for example `mgeko-v3.2.4.apk`). Your browser downloads it.
@@ -45,41 +45,41 @@ You need an Android phone or tablet running Android 8 or later. The app is not o
 4. The first time, Android says it blocks installs from this source. Tap "Settings", turn on "Allow from this source", then go back.
 5. Tap "Install", then "Open".
 
-If Play Protect shows a warning about an unknown developer, choose "Install anyway". The warning appears because the app does not come from the Play Store.
+Play Protect may warn you about an unknown developer, because the app does not come from the Play Store. Choose "Install anyway".
 
 There is no iPhone version to download.
 
 ## Update
 
-When a new version is out, the app tells you when it starts. Tap "Update" and confirm the install. Your library, history and downloads are kept.
+When a new version is out, the app tells you when it starts. Tap "Update" and confirm the install. You keep your library, history and downloads.
 
-You can turn this check off in Settings, under "Check for updates at launch". In that case, install the new `.apk` from the release page over the old one, the same way as the first time.
+You can turn this check off in Settings, under "Check for updates at launch". You then update by installing the new `.apk` from the release page over the old one, the same way as the first time.
 
 ## Getting started
 
 ### Sign in
 
-Tap the round picture at the top right of Home, then "Sign in". Use your mgeko.cc username and password, or "Create account" if you have none. Once you are signed in, your site bookmarks appear in Library on their own.
+Tap the round picture at the top right of Home, then "Sign in". Use your mgeko.cc username and password, or "Create account" if you have none. Once you are signed in, the app loads your site bookmarks into Library.
 
 ### Find something to read
 
-Home shows what is trending, new releases, top rated series and the latest updates. The search bar at the top finds a series by name. Browse has the full catalogue. Its "Filters" button narrows it down by genre, tag, type, status and minimum number of chapters.
+Home shows what is trending, new releases, top rated series and the latest updates. The search bar at the top finds a series by name. Browse has the full catalogue, and its "Filters" button limits the list to a genre, a tag, a type, a status or a minimum number of chapters.
 
 ### Read
 
 Open a series and tap the big button: it says "Start", "Continue" or "Read again" depending on where you are. In the reader, tap the middle of the screen to show or hide the controls. "Mode" switches between vertical scrolling and page by page, and sets the zoom. The chapter's comments are under the last page.
 
-On a series page, tap the heart to add it to your library. Tap the title if it is cut off, and it opens in full.
+On a series page, tap the heart to add it to your library. If the title is cut off, tap it to see it in full.
 
 ### Follow your series
 
-Library lists the series you bookmarked, with the latest chapter and a "New" badge when you have not read it. It refreshes when you open the tab. You can also pull the list down.
+Library lists the series you bookmarked, with the latest chapter and a "New" badge when you have not read it. The list refreshes when you open the tab, and you can pull it down to refresh it yourself.
 
 For phone notifications, open Settings and turn on "Notify new chapters". The app checks about every three hours while the phone is online.
 
 ### Read offline
 
-On a series page, tap the download button and choose the next 10 chapters, all unread chapters or everything. Downloaded chapters are in the Downloads tab. In Settings you can limit downloads to Wi-Fi and choose where they are stored: inside the app, or in the `Documents/Mgeko` folder of the phone, which survives a reinstall.
+On a series page, tap the download button and choose the next 10 chapters, all unread chapters or everything. You find them afterwards in the Downloads tab. In Settings you can limit downloads to Wi-Fi and choose where they are stored: inside the app, or in the `Documents/Mgeko` folder of the phone, which survives a reinstall.
 
 ### Back up your data
 
