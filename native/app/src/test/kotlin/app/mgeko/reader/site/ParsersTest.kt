@@ -69,6 +69,24 @@ class ParsersTest {
     }
 
     @Test
+    fun bookmarksPage() {
+        fun item(slug: String, eye: String, chapter: String) = """<li class="novel-item"><a title="T $slug" href="/manga/$slug/"><figure class="novel-cover"><img src="https://x/$slug.webp" alt="T"/>
+            <span class="score"><span><i class="$eye"></i> x</span></span></figure><h4>T</h4></a>
+            <div class="novel-stats"><span><i class="far fa-clock"></i>&nbsp; 6 hours, 9 minutes</span>
+            <div class="latest-chapter"><span>Latest Chapter</span><a href="/reader/en/$slug-chapter-$chapter-eng-li/">Chapter $chapter-eng-li</a></div></div></li>"""
+        val html = "<ul id=\"_libnovels\">" + item("a", "fas fa-eye-slash", "45") + item("b", "far fa-eye", "196-9") + item("a", "far fa-eye", "1") +
+            "</ul><ul class=\"pagination\"><li><a href=\"/portal/bookmark/?page=2\">2</a></li><li><a href=\"/portal/bookmark/?page=7\">7</a></li></ul>"
+        val (items, last) = parseBookmarksPage(html)
+        assertEquals(7, last)
+        assertEquals(listOf("a", "b"), items.map { it.slug })
+        assertEquals("a-chapter-45-eng-li", items[0].latestId)
+        assertEquals(false, items[0].latestViewed)
+        assertEquals("6 hours, 9 minutes", items[0].updated)
+        assertEquals(true, items[1].latestViewed)
+        assertEquals("Chapter 196.9", chapterLabel(items[1].latestId!!))
+    }
+
+    @Test
     fun tags() {
         assertEquals(listOf("OP MC", "Regression"), parseTags("""[{"tag_name":"OP MC"},{"tag_name":"Regression"},{"tag_name":""}]"""))
         assertEquals("op-mc", tagValue(" OP  MC "))

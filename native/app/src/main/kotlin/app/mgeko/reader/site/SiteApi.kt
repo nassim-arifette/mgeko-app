@@ -36,6 +36,7 @@ fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
             latest = last?.let { chapterLabel(txt(it).replace(Regex("^chapter\\s+", RegexOption.IGNORE_CASE), "")) }?.ifEmpty { null },
             updated = li?.selectFirst(".novel-stats > span")?.let(::txt)?.ifEmpty { null },
             latestId = chapterIdFromHref(last?.attr("href")),
+            latestViewed = li?.selectFirst(".score i[class*=fa-eye]")?.let { !it.hasClass("fa-eye-slash") },
         )
     }
     return out.values.toList() to maxOf(lastPage, 1)

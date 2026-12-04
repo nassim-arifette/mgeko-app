@@ -13,6 +13,8 @@ data class MangaCard(
     val updated: String? = null,
     /** Reader id of the latest chapter, when the page links to it. */
     val latestId: String? = null,
+    /** Whether the account viewed that latest chapter; null when the page does not say. */
+    val latestViewed: Boolean? = null,
 )
 
 data class BrowseFilters(

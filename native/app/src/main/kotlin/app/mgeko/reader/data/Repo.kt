@@ -4,6 +4,7 @@ import kotlinx.coroutines.launch
 import app.mgeko.reader.site.MangaCard
 import app.mgeko.reader.site.MangaDetail
 import app.mgeko.reader.site.SiteApi
+import app.mgeko.reader.site.chapterLabel
 import app.mgeko.reader.site.chapterTime
 
 /** Library, history and read markers: local first, mirrored to the mgeko account when signed in. */
@@ -41,25 +42,43 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
 
     /**
      * Makes the library follow the account's bookmarks: adds the new ones, removes those that came from the account and
-     * were deleted on the site, and takes the latest chapter the bookmark page gives. Returns how many were new.
+     * were deleted on the site. The bookmark page names the latest chapter of each series, its age and whether the
+     * account viewed it, so these series need no page of their own. Returns how many were new and the series covered.
      */
-    suspend fun importBookmarks(): Int {
+    private suspend fun syncBookmarks(): Pair<Int, Set<String>> {
         val remote = site.remoteBookmarks()
         val have = db.library().all().associateBy { it.slug }
         val now = System.currentTimeMillis()
-        db.library().putAll(remote.map { m: MangaCard ->
-            val e = have[m.slug] ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now)
-            // Same latest chapter as known: nothing to look for on the series page.
-            if (m.latestId == null || m.latestId != e.latestId) e.copy(remote = true)
-            else e.copy(remote = true, checkedAt = now)
-        })
+        val covered = HashSet<String>()
+        val changed = ArrayList<LibraryEntry>()
+        val viewed = ArrayList<ReadChapter>()
+        for (m in remote) {
+            val old = have[m.slug]
+            var e = (old ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now)).copy(remote = true)
+            if (m.latestId != null) {
+                covered += m.slug
+                if (m.latestId != e.latestId || e.latestAt == null) e = e.copy(
+                    latestChapter = chapterLabel(m.latestId),
+                    latestId = m.latestId,
+                    latestAt = chapterTime("", m.updated.orEmpty(), now).takeIf { it > 0 } ?: e.latestAt,
+                    checkedAt = now,
+                )
+                if (m.latestViewed == true) viewed += ReadChapter(m.slug, m.latestId)
+            }
+            // Unchanged rows are left alone: the library screen is not redrawn for nothing.
+            if (e != old) changed += e
+        }
+        if (changed.isNotEmpty()) db.library().putAll(changed)
+        if (viewed.isNotEmpty()) db.read().add(viewed)
         // An empty answer is not trusted to mean "everything was removed".
         if (remote.isNotEmpty()) {
             val slugs = remote.mapTo(HashSet()) { it.slug }
             for (e in have.values) if (e.remote == true && e.slug !in slugs) db.library().remove(e.slug)
         }
-        return remote.count { it.slug !in have }
+        return remote.count { it.slug !in have } to covered
     }
+
+    suspend fun importBookmarks(): Int = syncBookmarks().first
 
     /** What the library check is doing ("12 / 80"), null when idle. */
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -71,13 +90,13 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
      */
     suspend fun sync(onError: (String, Throwable) -> Unit): String? {
         if (!syncLock.tryLock()) return null
-        val started = System.currentTimeMillis()
         try {
             syncing.value = ""
             var problem: String? = null
+            var covered = emptySet<String>()
             if (prefs.user.value != null) {
                 try {
-                    importBookmarks()
+                    covered = syncBookmarks().second
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -87,7 +106,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                     problem = "Account sync failed"
                 }
             }
-            val failed = refreshLibrary(started) { done, total -> syncing.value = "$done / $total" }
+            val failed = refreshLibrary(covered) { done, total -> syncing.value = "$done / $total" }
             if (failed != null) {
                 onError("library.refresh", failed)
                 problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
@@ -100,12 +119,12 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     }
 
     /**
-     * Loads the page of every series not already checked since `since`. Stops at the first network failure, and gives
-     * up after a few other errors; returns the error that stopped it or the last one met.
+     * Loads the page of every series except those in `skip` (already brought up to date by the bookmark page). Stops at
+     * the first network failure, and gives up after a few other errors; returns the error that stopped it or the last one.
      */
-    suspend fun refreshLibrary(since: Long = Long.MAX_VALUE, onProgress: (Int, Int) -> Unit = { _, _ -> }): Throwable? {
-        val all = db.library().all().filter { (it.checkedAt ?: 0) < since }
-        val gate = kotlinx.coroutines.sync.Semaphore(4)
+    suspend fun refreshLibrary(skip: Set<String> = emptySet(), onProgress: (Int, Int) -> Unit = { _, _ -> }): Throwable? {
+        val all = db.library().all().filter { it.slug !in skip }
+        val gate = kotlinx.coroutines.sync.Semaphore(6)
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         val errors = java.util.concurrent.atomic.AtomicInteger(0)
         var last: Throwable? = null

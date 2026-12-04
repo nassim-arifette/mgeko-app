@@ -338,11 +338,18 @@ private fun Sheet(title: String, onClose: () -> Unit, actions: List<Pair<String,
 
 /**
  * Where the main button sends the reader: back into the chapter in progress, on to the following one when that
- * chapter was finished, or to the first chapter of a series not started. Gives the chapter, the page and the label.
+ * chapter was finished, or to the first chapter of a series not started. Reading done elsewhere (the site, another
+ * phone) counts: when a later chapter is marked read, the button follows it. Gives the chapter, the page and the label.
  */
 fun resumeTarget(d: MangaDetail, last: HistoryEntry?, read: Set<String>): Triple<Chapter, Int, String>? {
     if (d.chapters.isEmpty()) return null
     val i = last?.let { h -> d.chapters.indexOfFirst { it.id == h.chapterId } } ?: -1
+    // The most advanced chapter read anywhere: `read` also holds what the account viewed on the site.
+    val top = d.chapters.indexOfFirst { it.id in read }
+    if (top >= 0 && (i < 0 || top < i)) {
+        return if (top > 0) Triple(d.chapters[top - 1], 0, "Continue · ${d.chapters[top - 1].name}")
+        else Triple(d.chapters[0], 0, "Read again · ${d.chapters[0].name}")
+    }
     if (last != null && i >= 0) {
         val finished = last.chapterId in read && last.pageCount > 0 && last.page >= last.pageCount - 1
         return if (finished && i > 0) Triple(d.chapters[i - 1], 0, "Continue · ${d.chapters[i - 1].name}")

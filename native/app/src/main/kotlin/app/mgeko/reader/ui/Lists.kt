@@ -387,8 +387,8 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
             when (sort) {
                 "az" -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
                 "added" -> compareByDescending { it.addedAt }
-                "updated" -> compareByDescending { it.latestOrder ?: 0L }
-                else -> compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestOrder ?: 0L }
+                "updated" -> compareByDescending { it.latestAt ?: 0L }
+                else -> compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestAt ?: 0L }
             },
         )
     }
@@ -422,8 +422,6 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                         importing = true
                         imported = runCatching { "${app.repo.importBookmarks()} new series added" }.getOrElse { app.log.add("bookmarks.import", it); message(it) }
                         importing = false
-                        // The imported series have no chapter yet: look them up right away.
-                        refresh()
                     }
                 }) { Text(if (importing) "Importing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks") }
                 imported?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
