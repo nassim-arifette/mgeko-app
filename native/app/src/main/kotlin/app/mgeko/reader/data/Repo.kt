@@ -20,7 +20,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
             latestAt = latest?.let { c -> chapterTime(c.date, c.ago).takeIf { it > 0 } } ?: latestAt,
             latestOrder = latest?.order?.takeIf { it > 0 } ?: latestOrder,
             checkedAt = System.currentTimeMillis(),
-            rating = d.rating ?: rating,
+            rating = d.rating ?: rating ?: 0.0,
         )
     }
 
@@ -157,25 +157,38 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     private class Stopped(cause: Throwable) : RuntimeException(cause)
 
     /**
-     * The bookmark page has no rating, so series without one get their page loaded once, a batch per sync, most recently updated first.
-     * Errors are left for the next sync.
+     * The bookmark page has no rating, so unrated series fetch only `/manga/{slug}/` once, most recently updated first,
+     * with batched DB writes. Series without a rating on the site are stored as 0.0 so they are not re-fetched.
      */
-    private suspend fun fillRatings(batch: Int = 400) {
-        val todo = db.library().unrated(batch)
+    private suspend fun fillRatings() {
+        val todo = db.library().unrated()
         if (todo.isEmpty()) return
-        val gate = kotlinx.coroutines.sync.Semaphore(6)
+        val gate = kotlinx.coroutines.sync.Semaphore(12)
         val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val errors = java.util.concurrent.atomic.AtomicInteger(0)
+        val pending = ArrayList<Pair<String, Double>>(40)
+        val lock = Any()
+        suspend fun flush(force: Boolean) {
+            val batch = synchronized(lock) {
+                if (pending.isEmpty() || (!force && pending.size < 40)) null
+                else pending.toList().also { pending.clear() }
+            }
+            if (batch != null) db.library().setRatings(batch)
+        }
         try {
             kotlinx.coroutines.coroutineScope {
                 for (slug in todo) launch {
                     gate.acquire()
                     try {
-                        seen(site.manga(slug))
+                        val r = site.rating(slug) ?: 0.0
+                        synchronized(lock) { pending += slug to r }
+                        flush(false)
                     } catch (x: kotlinx.coroutines.CancellationException) {
                         throw x
                     } catch (x: java.io.IOException) {
                         throw Stopped(x)
-                    } catch (_: Exception) {
+                    } catch (x: Exception) {
+                        if (errors.incrementAndGet() >= 5) throw Stopped(x)
                     } finally {
                         gate.release()
                     }
@@ -183,6 +196,8 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                 }
             }
         } catch (_: Stopped) {
+        } finally {
+            flush(true)
         }
     }
 

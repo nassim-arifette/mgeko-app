@@ -82,6 +82,9 @@ class SiteApi(private val http: Http) {
         parseManga(slug, page.await(), chapters.await())
     }
 
+    /** Fetches only the series page (skipping /all-chapters/ and the HTTP cache) to read its rating. */
+    suspend fun rating(slug: String): Double? = parseRating(http.getText("/manga/$slug/", fresh = true, cacheable = false))
+
     suspend fun siteRecommendations(mangaId: Long): List<MangaCard> = parseRecommendations(http.getText("/get/recommendation/?manga_id=$mangaId"))
 
     suspend fun chapter(id: String): ChapterData = parseChapter(id, http.getText("/reader/en/$id/"))

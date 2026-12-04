@@ -15,6 +15,17 @@ private val COVER = Regex("^https://imgsrv5\\.com/avatar/288x412/media/")
 
 class ParsersTest {
     @Test
+    fun ratingOnly() {
+        val html = fixture("series.html")
+        assertEquals(parseManga(SLUG, html).rating, parseRating(html))
+        val wolf = fixture("series-wolf.html")
+        assertEquals(parseManga("7ln9-the-wolf-s-forest", wolf).rating, parseRating(wolf))
+        assertEquals(4.7, parseRating("""<meta itemprop="ratingValue" content="4.7">"""))
+        assertEquals(3.8, parseRating("""<meta content='3.8' itemprop='ratingValue'>"""))
+        assertNull(parseRating("<html><body>no rating</body></html>"))
+    }
+
+    @Test
     fun labels() {
         assertEquals("Chapter 45", chapterLabel("45-eng-li"))
         assertEquals("Chapter 44.5", chapterLabel("44-5-eng-li"))

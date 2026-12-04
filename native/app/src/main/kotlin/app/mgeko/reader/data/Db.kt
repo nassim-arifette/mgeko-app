@@ -9,6 +9,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
@@ -87,7 +88,11 @@ interface LibraryDao {
     @Query("SELECT * FROM library") suspend fun all(): List<LibraryEntry>
     @Query("SELECT * FROM library WHERE slug = :slug") suspend fun get(slug: String): LibraryEntry?
     @Query("SELECT EXISTS(SELECT 1 FROM library WHERE slug = :slug)") fun watchIsFavorite(slug: String): Flow<Boolean>
-    @Query("SELECT slug FROM library WHERE rating IS NULL ORDER BY latestOrder DESC LIMIT :n") suspend fun unrated(n: Int): List<String>
+    @Query("SELECT slug FROM library WHERE rating IS NULL ORDER BY latestAt DESC, addedAt DESC") suspend fun unrated(): List<String>
+    @Query("UPDATE library SET rating = :rating WHERE slug = :slug") suspend fun setRating(slug: String, rating: Double)
+    @Transaction suspend fun setRatings(ratings: List<Pair<String, Double>>) {
+        for ((slug, rating) in ratings) setRating(slug, rating)
+    }
     @Upsert suspend fun put(e: LibraryEntry)
     @Upsert suspend fun putAll(e: List<LibraryEntry>)
     @Query("DELETE FROM library WHERE slug = :slug") suspend fun remove(slug: String)

@@ -177,6 +177,13 @@ fun parseRecommendations(json: String): List<MangaCard> =
 // ---- Series ----------------------------------------------------------------------------------------------------------------
 
 /** Parses a series page; `chaptersHtml` is the `/all-chapters/` page (falls back to the list embedded in the series page). */
+private val RATING_META_A = Regex("""<meta\b[^>]*\bitemprop=["']?ratingValue["']?[^>]*\bcontent=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+private val RATING_META_B = Regex("""<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\bitemprop=["']?ratingValue["']?""", RegexOption.IGNORE_CASE)
+
+/** Extracts the rating out of 5 from a series page without building a full DOM. */
+fun parseRating(html: String): Double? =
+    (RATING_META_A.find(html) ?: RATING_META_B.find(html))?.groupValues?.get(1)?.trim()?.toDoubleOrNull()
+
 fun parseManga(slug: String, html: String, chaptersHtml: String? = null): MangaDetail {
     val doc = Jsoup.parse(html)
     doc.select(".header-stats i, .header-stats .material-icons").remove()
