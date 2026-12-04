@@ -20,6 +20,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
             latestAt = latest?.let { c -> chapterTime(c.date, c.ago).takeIf { it > 0 } } ?: latestAt,
             latestOrder = latest?.order?.takeIf { it > 0 } ?: latestOrder,
             checkedAt = System.currentTimeMillis(),
+            rating = d.rating ?: rating,
         )
     }
 
@@ -112,6 +113,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                 onError("library.refresh", failed)
                 problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
             }
+            if (problem == null) fillRatings()
             return problem
         } finally {
             syncing.value = null
@@ -153,6 +155,36 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     }
 
     private class Stopped(cause: Throwable) : RuntimeException(cause)
+
+    /**
+     * The bookmark page has no rating, so series without one get their page loaded once, a batch per sync, most recently updated first.
+     * Errors are left for the next sync.
+     */
+    private suspend fun fillRatings(batch: Int = 400) {
+        val todo = db.library().unrated(batch)
+        if (todo.isEmpty()) return
+        val gate = kotlinx.coroutines.sync.Semaphore(6)
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        try {
+            kotlinx.coroutines.coroutineScope {
+                for (slug in todo) launch {
+                    gate.acquire()
+                    try {
+                        seen(site.manga(slug))
+                    } catch (x: kotlinx.coroutines.CancellationException) {
+                        throw x
+                    } catch (x: java.io.IOException) {
+                        throw Stopped(x)
+                    } catch (_: Exception) {
+                    } finally {
+                        gate.release()
+                    }
+                    syncing.value = "Loading ratings · ${done.incrementAndGet()} / ${todo.size}"
+                }
+            }
+        } catch (_: Stopped) {
+        }
+    }
 
     suspend fun setRead(d: MangaDetail, chapterIds: List<String>, read: Boolean) {
         if (read) db.read().add(chapterIds.map { ReadChapter(d.slug, it) }) else db.read().remove(d.slug, chapterIds)

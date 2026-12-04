@@ -31,6 +31,8 @@ data class LibraryEntry(
     val checkedAt: Long? = null,
     /** True once the series is known to be bookmarked on the mgeko account. */
     val remote: Boolean? = null,
+    /** Site rating out of 5, from the series page. */
+    val rating: Double? = null,
 )
 
 @Serializable
@@ -85,6 +87,7 @@ interface LibraryDao {
     @Query("SELECT * FROM library") suspend fun all(): List<LibraryEntry>
     @Query("SELECT * FROM library WHERE slug = :slug") suspend fun get(slug: String): LibraryEntry?
     @Query("SELECT EXISTS(SELECT 1 FROM library WHERE slug = :slug)") fun watchIsFavorite(slug: String): Flow<Boolean>
+    @Query("SELECT slug FROM library WHERE rating IS NULL ORDER BY latestOrder DESC LIMIT :n") suspend fun unrated(n: Int): List<String>
     @Upsert suspend fun put(e: LibraryEntry)
     @Upsert suspend fun putAll(e: List<LibraryEntry>)
     @Query("DELETE FROM library WHERE slug = :slug") suspend fun remove(slug: String)
@@ -141,7 +144,7 @@ interface DownloadDao {
 
 @Database(
     entities = [LibraryEntry::class, HistoryEntry::class, ReadChapter::class, PendingViewed::class, HttpCacheEntry::class, Download::class],
-    version = 1,
+    version = 2,
 )
 abstract class Db : RoomDatabase() {
     abstract fun library(): LibraryDao
@@ -151,6 +154,10 @@ abstract class Db : RoomDatabase() {
     abstract fun downloads(): DownloadDao
 
     companion object {
-        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "mgeko.db").build()
+        private val ADD_RATING = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) = db.execSQL("ALTER TABLE library ADD COLUMN rating REAL")
+        }
+
+        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "mgeko.db").addMigrations(ADD_RATING).build()
     }
 }

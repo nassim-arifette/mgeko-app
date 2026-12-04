@@ -438,7 +438,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
             MangaGrid {
                 items(shown, key = { it.slug }) { e ->
                     val sub = listOfNotNull(e.latestChapter, e.latestAt?.let(::timeAgo)).joinToString(" · ")
-                    MangaTile(e.title, e.cover, sub, if (e.latestId != null && e.latestId !in readIds) "New" else null) { onManga(e.slug) }
+                    MangaTile(e.title, e.cover, sub, if (e.latestId != null && e.latestId !in readIds) "New" else null, e.rating) { onManga(e.slug) }
                 }
                 if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(if (entries.isEmpty()) "Series you bookmark appear here." else "No series match.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

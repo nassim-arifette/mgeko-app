@@ -23,6 +23,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -64,10 +66,17 @@ fun Cover(url: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun MangaTile(title: String, cover: String, sub: String?, badge: String? = null, onClick: () -> Unit) {
+fun MangaTile(title: String, cover: String, sub: String?, badge: String? = null, rating: Double? = null, onClick: () -> Unit) {
     Column(Modifier.clickable(onClick = onClick)) {
         Box {
             Cover(cover, Modifier.fillMaxWidth())
+            if (rating != null && rating > 0) Row(
+                Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Star, null, Modifier.size(12.dp), tint = Color(0xFFFFC94D))
+                Text(String.format(java.util.Locale.US, "%.1f", rating), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 2.dp))
+            }
             if (badge != null) Text(
                 badge, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(6.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 6.dp, vertical = 2.dp),
