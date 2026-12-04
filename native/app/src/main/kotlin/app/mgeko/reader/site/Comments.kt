@@ -103,6 +103,28 @@ fun Reactions.after(kind: String?): Reactions {
 
 data class Notif(val id: Long, val text: String, val created: String, val location: String, val read: Boolean)
 
+/** A notification sentence split for display: who, what they did, and on which series or chapter. */
+data class NotifParts(val actor: String, val action: String, val liked: Boolean, val title: String?, val chapter: String?)
+
+private val NOTIF_ACTION = Regex("^(.+?) (replied to your comment|liked your comment|mentioned you|disliked your comment)(?: (?:on|in) (.*))?$")
+
+/** "bob replied to your comment on Chapter: Some Title - Chapter 28-eng-li" -> bob / replied... / Some Title / Chapter 28. */
+fun notifParts(text: String): NotifParts {
+    val m = NOTIF_ACTION.find(text.trim()) ?: return NotifParts("", text.trim(), false, null, null)
+    val (actor, action, rest) = m.destructured
+    val target = rest.removePrefix("Chapter:").removePrefix("Manga:").trim()
+    val at = target.lastIndexOf(" - Chapter ")
+    val title = (if (at > 0) target.substring(0, at) else target).trim().ifEmpty { null }
+    val chapter = if (at > 0) target.substring(at + 3).replace(Regex("-eng-li$|-[a-z]{2,3}-li$"), "").trim() else null
+    return NotifParts(actor, action, action.startsWith("liked"), title, chapter)
+}
+
+/** "1 month, 4 weeks ago" -> "1 month ago": the largest unit is enough in a list. */
+fun shortAge(created: String): String {
+    val first = created.substringBefore(",").trim()
+    return if (first.isEmpty() || first.endsWith("ago") || first == created.trim()) first else "$first ago"
+}
+
 val REACTIONS = listOf("like" to "👍", "angry" to "😠", "funny" to "😂")
 
 /** Comments, chapter reactions and account notifications of the site. `location` is a series comment key or a chapter id. */

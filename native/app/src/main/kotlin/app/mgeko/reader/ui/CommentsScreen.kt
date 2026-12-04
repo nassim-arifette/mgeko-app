@@ -42,6 +42,22 @@ import androidx.compose.ui.unit.sp
 import app.mgeko.reader.App
 import app.mgeko.reader.site.Comment
 import app.mgeko.reader.site.Notif
+import app.mgeko.reader.site.notifParts
+import app.mgeko.reader.site.shortAge
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
@@ -231,6 +247,7 @@ fun NotificationsScreen(app: App, onOpen: (String) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(1) }
     var hasNext by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(attempt) {
         state = try {
@@ -242,29 +259,71 @@ fun NotificationsScreen(app: App, onOpen: (String) -> Unit) {
         }
     }
     LoadBox(state, { state = Load.Busy; attempt++ }) {
-        LazyColumn(Modifier.fillMaxSize()) {
-            if (items.any { !it.read }) item {
-                TextButton({ scope.launch { runCatching { app.comments.readAllNotifications() }; items = items.map { it.copy(read = true) } } }) { Text("Mark all as read") }
-            }
-            if (items.isEmpty()) item { Text("No notifications.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(items, key = { it.id }) { n ->
-                Row(Modifier.fillMaxWidth().clickable {
-                    scope.launch { runCatching { app.comments.readNotification(n.id) } }
-                    items = items.map { if (it.id == n.id) it.copy(read = true) else it }
-                    if (n.location.isNotEmpty()) onOpen(n.location)
-                }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        val unread = items.count { !it.read }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(n.text, fontSize = 14.sp, fontWeight = if (n.read) FontWeight.Normal else FontWeight.SemiBold)
-                        Text(n.created, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Notifications", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        if (items.isNotEmpty()) Text(if (unread > 0) "$unread unread" else "All read", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp).clickable {
+                    if (unread > 0) TextButton({ scope.launch { runCatching { app.comments.readAllNotifications() }; items = items.map { it.copy(read = true) } } }) {
+                        Icon(Icons.Outlined.DoneAll, null, Modifier.size(18.dp))
+                        Text("Mark all read", Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
+            if (items.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(top = 96.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.Notifications, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No notifications", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium)
+                    Text("Replies and likes on your comments appear here.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                }
+            }
+            items(items, key = { it.id }) { n ->
+                val p = remember(n.text) { notifParts(n.text) }
+                val accent = if (p.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                Row(
+                    Modifier.animateItem().padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (n.read) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable {
+                            scope.launch { runCatching { app.comments.readNotification(n.id) } }
+                            items = items.map { if (it.id == n.id) it.copy(read = true) else it }
+                            if (n.location.isNotEmpty()) onOpen(n.location)
+                        }.padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                        Icon(if (p.liked) Icons.Outlined.FavoriteBorder else Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(20.dp), tint = accent)
+                    }
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(
+                            buildAnnotatedString {
+                                if (p.actor.isNotEmpty()) { withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(p.actor) }; append(" ") }
+                                append(p.action)
+                            },
+                            fontSize = 14.sp, lineHeight = 19.sp, color = if (n.read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        )
+                        p.title?.let { Text(listOfNotNull(it, p.chapter).joinToString(" · "), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp)) }
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!n.read) Box(Modifier.padding(end = 6.dp).size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                            Text(shortAge(n.created), fontSize = 12.sp, color = if (n.read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    IconButton({
                         scope.launch { runCatching { app.comments.deleteNotification(n.id) } }
                         items = items.filter { it.id != n.id }
-                    })
+                    }, Modifier.size(40.dp)) { Icon(Icons.Outlined.Close, "Delete notification", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
             if (hasNext) item {
-                TextButton({ scope.launch { runCatching { app.comments.notifications(page + 1) }.onSuccess { (l, nx) -> items = items + l; page++; hasNext = nx } } }, Modifier.fillMaxWidth()) { Text("More") }
+                TextButton({
+                    if (!loadingMore) scope.launch {
+                        loadingMore = true
+                        runCatching { app.comments.notifications(page + 1) }.onSuccess { (l, nx) -> items = (items + l).distinctBy { it.id }; page++; hasNext = nx }
+                        loadingMore = false
+                    }
+                }, Modifier.fillMaxWidth()) { Text(if (loadingMore) "Loading…" else "Load more") }
             }
         }
     }

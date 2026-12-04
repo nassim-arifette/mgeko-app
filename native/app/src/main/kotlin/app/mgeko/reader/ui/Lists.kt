@@ -54,6 +54,11 @@ import app.mgeko.reader.App
 import app.mgeko.reader.R
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Notifications
 import app.mgeko.reader.data.Download
@@ -455,21 +460,68 @@ fun HistoryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
         confirmButton = { TextButton({ clearing = false; scope.launch { app.db.history().clear() } }) { Text("Clear") } },
         dismissButton = { TextButton({ clearing = false }) { Text("Cancel") } },
     )
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (entries.isNotEmpty()) item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) { TextButton({ clearing = true }) { Text("Clear history") } }
-        }
-        items(entries, key = { it.slug }) { e ->
-            Row(Modifier.fillMaxWidth().clickable { onRead(e.chapterId, e.page, e.cover) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(e.cover, Modifier.width(56.dp).clickable { onManga(e.slug) })
-                Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                    Text("${e.chapterName} · page ${e.page + 1}/${e.pageCount} · ${timeAgo(e.updatedAt)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val groups = remember(entries) { val now = System.currentTimeMillis(); entries.groupBy { historyBucket(it.updatedAt, now) } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("History", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    if (entries.isNotEmpty()) Text("${entries.size} series", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton({ scope.launch { app.db.history().remove(e.slug) } }) { Text("Remove") }
+                if (entries.isNotEmpty()) TextButton({ clearing = true }) {
+                    Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(18.dp))
+                    Text("Clear", Modifier.padding(start = 6.dp))
+                }
             }
         }
-        if (entries.isEmpty()) item { Text("Chapters you read appear here.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        for ((bucket, list) in groups) {
+            item(key = "h-$bucket") {
+                Text(bucket, Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            }
+            items(list, key = { it.slug }) { e ->
+                Row(
+                    Modifier.animateItem().padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow).clickable { onRead(e.chapterId, e.page, e.cover) }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Cover(e.cover, Modifier.width(52.dp).clickable { onManga(e.slug) })
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 19.sp)
+                        Text("${e.chapterName} · ${timeAgo(e.updatedAt)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                        if (e.pageCount > 0) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val done = e.page + 1 >= e.pageCount
+                            androidx.compose.material3.LinearProgressIndicator(
+                                { ((e.page + 1f) / e.pageCount).coerceIn(0f, 1f) }, Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, gapSize = 0.dp, drawStopIndicator = {},
+                            )
+                            Text(if (done) "Finished" else "${e.page + 1} / ${e.pageCount}", Modifier.padding(start = 10.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    androidx.compose.material3.IconButton({ scope.launch { app.db.history().remove(e.slug) } }, Modifier.size(40.dp)) {
+                        Icon(Icons.Outlined.Close, "Remove from history", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if (entries.isEmpty()) item {
+            Column(Modifier.fillMaxWidth().padding(top = 96.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.History, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Nothing read yet", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium)
+                Text("Chapters you read appear here, so you can pick them up again.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+    }
+}
+
+/** Section of the history list an entry read at [at] belongs to. */
+fun historyBucket(at: Long, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+    fun day(t: Long) = Math.floorDiv(t + zone.getOffset(t), 86_400_000L)
+    return when (day(now) - day(at)) {
+        in Long.MIN_VALUE..0L -> "Today"
+        1L -> "Yesterday"
+        in 2L..6L -> "This week"
+        in 7L..29L -> "This month"
+        else -> "Earlier"
     }
 }
 

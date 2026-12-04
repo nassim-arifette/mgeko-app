@@ -51,4 +51,17 @@ class UpdatesTest {
         assertEquals(listOf(true, false, true), found.map { it.notify })
         assertTrue(newChapters(lib, emptyList(), emptyList(), emptyMap()).isEmpty())
     }
+
+    @Test
+    fun historyIsGroupedByCalendarDay() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val day = 86_400_000L
+        val now = 100 * day + 3_600_000L // 01:00
+        fun b(at: Long) = app.mgeko.reader.ui.historyBucket(at, now, utc)
+        assertEquals("Today", b(now - 1_800_000L))
+        assertEquals("Yesterday", b(now - 2 * 3_600_000L))
+        assertEquals("This week", b(now - 3 * day))
+        assertEquals("This month", b(now - 10 * day))
+        assertEquals("Earlier", b(now - 60 * day))
+    }
 }
