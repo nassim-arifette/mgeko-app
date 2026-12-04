@@ -18,8 +18,10 @@ data class Session(val loggedIn: Boolean, val user: String?)
 
 /** One page of `/portal/bookmark/`: its series and the highest page number it links to. */
 fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
-    val doc = Jsoup.parse(html)
-    if (doc.selectFirst("input[name=pass]") != null) throw IllegalStateException("Not signed in")
+    if (html.contains("name=\"pass\"") || html.contains("name='pass'")) throw IllegalStateException("Not signed in")
+    // Parse only the bookmark list and pagination when present, skipping the site chrome.
+    val cut = html.indexOf("id=\"_libnovels\"").let { if (it > 0) html.lastIndexOf('<', it) else -1 }
+    val doc = Jsoup.parse(if (cut > 0) html.substring(cut) else html)
     val lastPage = doc.select(".pagination a[href*=page=]").mapNotNull { Regex("page=(\\d+)").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
     val out = LinkedHashMap<String, MangaCard>()
     for (a in (doc.selectFirst("#_libnovels") ?: doc).select("a[href*=/manga/]")) {
@@ -168,16 +170,27 @@ class SiteApi(private val http: Http) {
     }
 
     /** Series bookmarked on the site account (all pages). */
-    suspend fun remoteBookmarks(): List<MangaCard> {
-        suspend fun page(n: Int) = parseBookmarksPage(http.getText("/portal/bookmark/?page=$n", fresh = true))
-        val (first, last) = page(1)
-        // The first page tells how many there are; the others are loaded together, a few at a time.
-        val gate = kotlinx.coroutines.sync.Semaphore(4)
-        val rest = kotlinx.coroutines.coroutineScope {
-            (2..minOf(last, 50)).map { n -> async { gate.withPermit { page(n).first } } }.awaitAll()
+    suspend fun remoteBookmarks(onProgress: (Int, Int) -> Unit = { _, _ -> }): List<MangaCard> {
+        suspend fun page(n: Int): Pair<List<MangaCard>, Int> {
+            val html = http.getText("/portal/bookmark/?page=$n", fresh = true, cacheable = false)
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { parseBookmarksPage(html) }
         }
-        val out = LinkedHashMap<String, MangaCard>()
-        for (m in first + rest.flatten()) out.putIfAbsent(m.slug, m)
+        val (first, rawLast) = page(1)
+        val total = minOf(rawLast, 200)
+        onProgress(1, total)
+        // The first page tells how many there are; the others run in parallel over HTTP/2.
+        val gate = kotlinx.coroutines.sync.Semaphore(12)
+        val done = java.util.concurrent.atomic.AtomicInteger(1)
+        val rest = kotlinx.coroutines.coroutineScope {
+            (2..total).map { n ->
+                async {
+                    gate.withPermit { page(n).first }.also { onProgress(done.incrementAndGet(), total) }
+                }
+            }.awaitAll()
+        }
+        val out = LinkedHashMap<String, MangaCard>(first.size + rest.sumOf { it.size })
+        for (m in first) out.putIfAbsent(m.slug, m)
+        for (p in rest) for (m in p) out.putIfAbsent(m.slug, m)
         return out.values.toList()
     }
 }

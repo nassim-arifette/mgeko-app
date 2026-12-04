@@ -57,9 +57,12 @@ class PersistentCookieJar(private val file: File) : CookieJar {
         }
     }
 
-    private fun put(c: Cookie) {
+    private fun put(c: Cookie): Boolean {
         val key = "${c.domain}|${c.path}|${c.name}"
-        if (c.expiresAt < System.currentTimeMillis()) cookies.remove(key) else cookies[key] = c
+        if (c.expiresAt < System.currentTimeMillis()) return cookies.remove(key) != null
+        val prev = cookies.put(key, c)
+        // Skip disk writes when the server re-sends the same cookie (e.g. csrftoken on every bookmark page).
+        return prev == null || prev.value != c.value || prev.secure != c.secure || prev.httpOnly != c.httpOnly || kotlin.math.abs(prev.expiresAt - c.expiresAt) > 86_400_000L
     }
 
     @Synchronized
@@ -74,8 +77,9 @@ class PersistentCookieJar(private val file: File) : CookieJar {
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
-        cookies.forEach(::put)
-        persist()
+        var dirty = false
+        for (c in cookies) if (put(c)) dirty = true
+        if (dirty) persist()
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
@@ -132,7 +136,7 @@ class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private v
         }
     }
 
-    suspend fun getText(path: String, fresh: Boolean = false): String {
+    suspend fun getText(path: String, fresh: Boolean = false, cacheable: Boolean = true): String {
         val hit = if (fresh) null else cache.get(path)
         if (hit != null && hit.at > expiredBefore && System.currentTimeMillis() - hit.at < TTL) {
             stale.remove(path)
@@ -147,7 +151,7 @@ class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private v
             return hit.body
         }
         stale.remove(path)
-        if (body.length <= MAX_BODY && (!fresh || cache.get(path) != null)) {
+        if (cacheable && body.length <= MAX_BODY && (!fresh || cache.get(path) != null)) {
             cache.put(HttpCacheEntry(path, System.currentTimeMillis(), body))
             cache.trim(MAX_ENTRIES)
         }

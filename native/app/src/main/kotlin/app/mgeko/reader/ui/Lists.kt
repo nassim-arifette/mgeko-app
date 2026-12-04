@@ -426,7 +426,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                 }) { Text(if (importing) "Importing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks") }
                 imported?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            if (refreshing && entries.isNotEmpty()) Text(if (progress.isNullOrEmpty()) "Syncing bookmarks…" else "Checking new chapters · $progress", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, bottom = 4.dp))
+            if (refreshing && entries.isNotEmpty()) Text(if (progress.isNullOrEmpty()) "Syncing bookmarks…" else progress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, bottom = 4.dp))
             if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("unread" to "Unread first", "updated" to "Updated", "added" to "Added", "az" to "A–Z")) { (id, label) -> FilterChip(sort == id, { sort = id }, { Text(label) }) }
             }

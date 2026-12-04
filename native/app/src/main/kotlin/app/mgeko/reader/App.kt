@@ -31,6 +31,7 @@ class App : Application(), SingletonImageLoader.Factory {
     /** One client for pages, covers, reader images and downloads, so they share the connection pool. */
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 12 })
             .cookieJar(cookies)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
