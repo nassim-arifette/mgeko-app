@@ -53,6 +53,8 @@ export type StoreName = (typeof STORES)[keyof typeof STORES];
 export const KV = {
   pendingViewed: 'pendingViewed',
   downloadQueue: 'downloadQueue',
+  /** What the recommendations learned about series, see recommend/cache.ts. */
+  recommend: 'recommend',
 } as const;
 
 // ---- localStorage ---------------------------------------------------------

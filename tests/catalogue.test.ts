@@ -50,6 +50,7 @@ describe('parseBrowse', () => {
       badge: 'Trending',
       rating: 4.3,
       views: '1,531,441',
+      popularity: 1531441,
       latest: undefined,
     });
   });

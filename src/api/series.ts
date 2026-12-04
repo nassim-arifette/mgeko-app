@@ -35,11 +35,13 @@ export interface MangaDetail {
 }
 
 export interface RecommendationResponse {
-  data?: { manga_name: string; manga_cover: string; manga_slug: string }[];
+  data?: { manga_name: string; manga_cover: string; manga_slug: string; manga_recommended?: number }[];
 }
 
 export function parseRecommendations(d: RecommendationResponse): MangaCard[] {
-  return (d.data ?? []).filter((m) => m.manga_slug).map((m) => ({ slug: m.manga_slug, title: m.manga_name, cover: absCover(m.manga_cover) }));
+  return (d.data ?? [])
+    .filter((m) => m.manga_slug)
+    .map((m) => ({ slug: m.manga_slug, title: m.manga_name, cover: absCover(m.manga_cover), recommended: m.manga_recommended || undefined }));
 }
 
 /** The site's "You'll also like" list; often empty. */
