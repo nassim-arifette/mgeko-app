@@ -324,10 +324,15 @@ class TrackerSync(private val db: Db, private val site: SiteApi, private val cli
                     if (link == null || (link.isEmpty() && slugs == null)) {
                         val alt = runCatching { site.manga(e.slug).altTitle }.getOrDefault("")
                         val names = AniListText.seedNames(e.title, alt)
-                        link = TrackerText.exactMatch(names, search(id, names.first()))?.id?.toString().orEmpty()
-                        val found = link
+                        // The title first, then the alternative titles, until one search gives the series.
+                        var found = ""
+                        for (name in names.take(AniListText.MAX_QUERIES)) {
+                            found = TrackerText.exactMatch(names, search(id, name))?.id?.toString().orEmpty()
+                            delay(GAP.getValue(id))
+                            if (found.isNotEmpty()) break
+                        }
+                        link = found
                         update { s -> s.copy(links = s.links + (e.slug to (s.links[e.slug].orEmpty() + (id to found)))) }
-                        delay(GAP.getValue(id))
                     }
                     if (link == SKIP) return@forEachIndexed
                     if (link.isEmpty()) {

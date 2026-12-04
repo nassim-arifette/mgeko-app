@@ -1,5 +1,7 @@
 package app.mgeko.reader.reader
 
+import app.mgeko.reader.ui.CommentsScreen
+import app.mgeko.reader.ui.MgekoTheme
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -60,6 +62,7 @@ class ReaderActivity : ComponentActivity() {
     private var cover = ""
     private var finished: String? = null
     private lateinit var endPanel: LinearLayout
+    private lateinit var endComments: androidx.compose.ui.platform.ComposeView
     private lateinit var nextBig: TextView
     private lateinit var caughtUp: TextView
     private var resumed = false
@@ -144,7 +147,7 @@ class ReaderActivity : ComponentActivity() {
         }
         endPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            setBackgroundColor(Color.BLACK)
             setPadding(32, 16, 32, 8)
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER
@@ -154,19 +157,19 @@ class ReaderActivity : ComponentActivity() {
             addView(caughtUp)
             addView(LinearLayout(context).apply {
                 val cell = { v: TextView -> addView(v.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
-                cell(label("Chapter comments") {
-                    chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://comments/" + Uri.encode(it.id)), this@ReaderActivity, MainActivity::class.java)) }
-                })
                 cell(label("Back to series") {
                     chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://manga/" + Uri.encode(it.mangaSlug)), this@ReaderActivity, MainActivity::class.java)) }
                     finish()
                 })
             })
+            // The chapter's comments, right under the last page as on the site.
+            addView(label("Chapter comments") {}.apply { setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 24, 0, 8) })
+            endComments = androidx.compose.ui.platform.ComposeView(context)
+            addView(endComments)
         }
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xE6000000.toInt())
-            addView(endPanel)
             addView(slider)
             addView(nav)
         }
@@ -218,10 +221,8 @@ class ReaderActivity : ComponentActivity() {
         }
     }
 
-    /** `end` adds the end-of-chapter panel above the usual controls. */
-    private fun showBars(show: Boolean, end: Boolean = false) {
+    private fun showBars(show: Boolean) {
         bars.visibility = if (show) View.VISIBLE else View.GONE
-        endPanel.visibility = if (show && end) View.VISIBLE else View.GONE
         val c = WindowCompat.getInsetsController(window, root)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (show) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
@@ -338,7 +339,18 @@ class ReaderActivity : ComponentActivity() {
         val paged = s.readerMode != "vertical"
         position = position.coerceIn(0, c.pages.size - 1)
         val gap = if (s.readerGap && !paged) (8 * resources.displayMetrics.density).toInt() else 0
-        val adapter = PageAdapter(lifecycleScope, store, c.id, c.pages, paged, gap, ::toggleBars, s.pagedZoom, ::zoomed)
+        // The end panel is the item after the last page: a screen of its own in paged mode, under the last page otherwise.
+        (endPanel.parent as? ViewGroup)?.removeView(endPanel)
+        val screen = resources.displayMetrics.heightPixels
+        endPanel.setPadding(32, if (paged) (56 * resources.displayMetrics.density).toInt() else 16, 32, 8)
+        endComments.layoutParams = if (paged) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f) else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (screen * 0.7f).toInt())
+        endComments.setContent {
+            // The reader is always dark, whatever the theme of the app.
+            MgekoTheme("dark") {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color.Black, contentColor = androidx.compose.ui.graphics.Color.White) { androidx.compose.runtime.key(c.id) { CommentsScreen(app, c.id) } }
+            }
+        }
+        val adapter = PageAdapter(lifecycleScope, store, c.id, c.pages, paged, gap, ::toggleBars, s.pagedZoom, ::zoomed, endPanel)
         pages = adapter
         content = if (paged) ViewPager2(this).apply {
             layoutDirection = if (s.readerMode == "paged-rtl") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
@@ -348,7 +360,6 @@ class ReaderActivity : ComponentActivity() {
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(p: Int) {
                     moved(p, adapter)
-                    if (p == c.pages.size - 1) showBars(true, end = true)
                 }
             })
         } else ZoomFrame(this, RecyclerView(this).apply {
@@ -366,9 +377,6 @@ class ReaderActivity : ComponentActivity() {
                     val child = rv.findChildViewUnder(rv.width / 2f, rv.height / 2f) ?: return
                     val p = rv.getChildAdapterPosition(child)
                     if (p != RecyclerView.NO_POSITION && p != position) moved(p, adapter)
-                    // The end of the chapter brings up the bar with "Next".
-                    if (dy > 0 && !rv.canScrollVertically(1)) showBars(true, end = true)
-                    else if (dy < -40 && endPanel.visibility == View.VISIBLE) showBars(false)
                 }
             })
         }, ::toggleBars, ::zoomed).apply { zoomTo(s.readerZoom) }
@@ -414,9 +422,11 @@ class ReaderActivity : ComponentActivity() {
         }
     }
 
-    private fun moved(p: Int, adapter: PageAdapter) {
-        position = p
+    private fun moved(at: Int, adapter: PageAdapter) {
         val c = chapter ?: return
+        // The end panel comes after the last page and counts as it.
+        val p = at.coerceAtMost(c.pages.size - 1)
+        position = p
         slider.max = c.pages.size - 1
         if (slider.progress != p) slider.progress = p
         counter.text = "${p + 1}/${c.pages.size}"

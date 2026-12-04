@@ -11,6 +11,14 @@ class AniListTest {
     }
 
     @Test
+    fun seedNamesAlsoGiveANameWithoutItsBrackets() {
+        assertEquals(
+            listOf("Journey to the West", "Batıya Yolculuk", "Journey to the West (Zheng Jian He)", "The Westward"),
+            AniListText.seedNames("Journey to the West", "Batıya Yolculuk, Journey to the West (Zheng Jian He), The Westward"),
+        )
+    }
+
+    @Test
     fun recommendationsComeFromTheExactMatchOnly() {
         val rec = { id: Int, name: String, rating: Int -> """{"rating":$rating,"mediaRecommendation":{"id":$id,"title":{"romaji":"$name","english":null},"synonyms":[]}}""" }
         val body = """{"data":{"Page":{"media":[

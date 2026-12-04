@@ -170,15 +170,6 @@ fun HomeScreen(
                         }
                     }
                 }
-                if (forYou.isNotEmpty()) {
-                    item {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Section("For you")
-                            Text(app.recommender.why.joinToString(" · "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 10.dp, end = 12.dp, bottom = 10.dp))
-                        }
-                    }
-                    item { strip(forYou, false) }
-                }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { Section("Trending") }
@@ -188,6 +179,15 @@ fun HomeScreen(
                     }
                 }
                 item { sections["popular"]?.let { strip(it, true) } ?: Waiting() }
+                if (forYou.isNotEmpty()) {
+                    item {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Section("For you")
+                            Text(app.recommender.why.joinToString(" · "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 10.dp, end = 12.dp, bottom = 10.dp))
+                        }
+                    }
+                    item { strip(forYou, false) }
+                }
                 if (sections["fresh"]?.isEmpty() != true) {
                     item { SectionHead("New releases", { app.browseRequest.value = "recently_added" to null; onSearch() }) }
                     item { sections["fresh"]?.let { strip(it, false) } ?: Waiting() }

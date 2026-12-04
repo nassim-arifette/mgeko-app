@@ -158,9 +158,14 @@ class Trackers(private val db: Db, private val site: SiteApi, private val client
             onProgress(i, read.size)
             val link = links[entry.slug] ?: run {
                 val alt = runCatching { site.manga(entry.slug).altTitle }.getOrDefault("")
-                val names = (listOf(entry.title) + alt.split(',', ';')).map { it.trim() }.filter { it.isNotEmpty() }
-                val found = TrackerText.exactMatch(names, search(names.first()))
-                delay(700)
+                val names = AniListText.seedNames(entry.title, alt)
+                // The title first, then the alternative titles, until one search gives the series.
+                var found: TrackerMatch? = null
+                for (name in names.take(AniListText.MAX_QUERIES)) {
+                    found = TrackerText.exactMatch(names, search(name))
+                    delay(700)
+                    if (found != null) break
+                }
                 TrackerLink(found?.title ?: "", found?.malId).also { links[entry.slug] = it }
             }
             if (link.malId != null) rows += ListRow(link.malId, link.title.ifEmpty { entry.title }, progress) else missing += entry.slug to entry.title

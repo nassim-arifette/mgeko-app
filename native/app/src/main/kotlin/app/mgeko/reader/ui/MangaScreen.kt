@@ -202,6 +202,8 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                                 }
                                 if (d.views.isNotEmpty()) Text("${d.views} views", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            // How many readers of the site bookmarked the series.
+                            if (d.bookmarks.isNotEmpty()) Text("${d.bookmarks} bookmarks", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (d.status.isNotEmpty()) Text(
                                 d.status, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)).padding(horizontal = 10.dp, vertical = 3.dp),
@@ -310,10 +312,10 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                     tabs()
                     if (tab == 1) comments() else LazyColumn(Modifier.fillMaxSize()) { if (tab == 0) chapters() else alike() }
                 }
-            } else if (tab == 1) Column(Modifier.statusBarsPadding()) {
-                Text(d.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-                tabs()
-                comments()
+            } else if (tab == 1) CommentsScreen(app, d.commentSlug ?: d.slug) {
+                // Same top part as the other two tabs.
+                header()
+                item { tabs() }
             } else PullToRefreshBox(refreshing, { refreshing = true; attempt++ }) {
                 LazyColumn(Modifier.fillMaxSize()) {
                     header()

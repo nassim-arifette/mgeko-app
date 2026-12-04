@@ -31,7 +31,14 @@ object AniListText {
 
     /** Names a series of the site may have on AniList: its title and each of its alternative titles. */
     fun seedNames(title: String, alt: String): List<String> =
-        (listOf(plainTitle(title)) + alt.split(Regex("\\s*[;,/|]\\s+|\\s+[;/|]\\s*"))).map { it.trim() }.filter { it.isNotEmpty() }
+        (listOf(plainTitle(title)) + alt.split(Regex("\\s*[;,/|]\\s+|\\s+[;/|]\\s*")))
+            .map { it.trim() }.filter { it.isNotEmpty() }
+            // "Journey to the West (Zheng Jian He)" is also known without what is in brackets.
+            .flatMap { n -> listOf(n, n.replace(Regex("\\s*\\([^)]*\\)\\s*$"), "")) }
+            .filter { it.isNotEmpty() }.distinct()
+
+    /** How many of the names of a series are searched before giving up. */
+    const val MAX_QUERIES = 4
 
     private fun names(m: JsonObject): List<String> {
         val t = m["title"] as? JsonObject
@@ -72,19 +79,24 @@ class AniListRecs(private val client: OkHttpClient, private val site: SiteApi) {
 
     private suspend fun fetch(title: String, alt: String, max: Int): List<MangaCard> = coroutineScope {
         val wanted = AniListText.seedNames(title, alt)
-        val body = buildJsonObject {
-            put(
-                "query",
-                "query(\$s:String){Page(perPage:5){media(search:\$s,type:MANGA){id title{romaji english} synonyms popularity " +
-                    "recommendations(sort:RATING_DESC,perPage:15){nodes{rating mediaRecommendation{id title{romaji english} synonyms}}}}}}",
-            )
-            putJsonObject("variables") { put("s", wanted.first()) }
-        }.toString()
-        val req = Request.Builder().url("https://graphql.anilist.co").header("Accept", "application/json")
-            .post(body.toRequestBody("application/json".toMediaType())).build()
-        val recs = client.newCall(req).await().use { r ->
-            if (!r.isSuccessful) throw java.io.IOException("AniList: HTTP ${r.code}")
-            AniListText.parseRecommendations(r.body.string(), wanted)
+        // The title first, then the alternative titles, until AniList knows the series under one of them.
+        var recs = emptyList<List<String>>()
+        for (name in wanted.take(AniListText.MAX_QUERIES)) {
+            val body = buildJsonObject {
+                put(
+                    "query",
+                    "query(\$s:String){Page(perPage:5){media(search:\$s,type:MANGA){id title{romaji english} synonyms popularity " +
+                        "recommendations(sort:RATING_DESC,perPage:15){nodes{rating mediaRecommendation{id title{romaji english} synonyms}}}}}}",
+                )
+                putJsonObject("variables") { put("s", name) }
+            }.toString()
+            val req = Request.Builder().url("https://graphql.anilist.co").header("Accept", "application/json")
+                .post(body.toRequestBody("application/json".toMediaType())).build()
+            recs = client.newCall(req).await().use { r ->
+                if (!r.isSuccessful) throw java.io.IOException("AniList: HTTP ${r.code}")
+                AniListText.parseRecommendations(r.body.string(), wanted)
+            }
+            if (recs.isNotEmpty()) break
         }
         recs.take(12).map { names -> async { resolve(names) } }.awaitAll().filterNotNull().distinctBy { it.slug }.take(max)
     }

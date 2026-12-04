@@ -33,6 +33,8 @@ class PageAdapter(
     /** Paged mode: zoom applied to every page (1 = whole page) and reported back when the reader pinches. */
     var zoom: Float = 1f,
     private val onZoom: (Float) -> Unit = {},
+    /** Shown after the last page, as one more item: what comes at the end of the chapter. */
+    private val footer: View? = null,
 ) : RecyclerView.Adapter<PageAdapter.Holder>() {
     /** Height/width of the pages measured so far, so an item recycled and bound again keeps its place without a jump. */
     private val ratios = FloatArray(pages.size)
@@ -60,10 +62,18 @@ class PageAdapter(
         bound.forEach(::applyZoom)
     }
 
-    override fun getItemCount() = pages.size
+    override fun getItemCount() = pages.size + if (footer != null) 1 else 0
+
+    override fun getItemViewType(position: Int) = if (position >= pages.size) FOOTER else 0
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val ctx = parent.context
+        if (viewType == FOOTER) {
+            val box = FrameLayout(ctx).apply {
+                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (paged) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            return Holder(box, SubsamplingScaleImageView(ctx), ProgressBar(ctx), TextView(ctx))
+        }
         val image = SubsamplingScaleImageView(ctx).apply {
             if (paged) {
                 setMinimumScaleType(SubsamplingScaleImageView.SCALE_TYPE_CENTER_INSIDE)
@@ -117,6 +127,14 @@ class PageAdapter(
     }
 
     override fun onBindViewHolder(h: Holder, position: Int) {
+        if (position >= pages.size) {
+            val f = footer ?: return
+            if (f.parent !== h.root) {
+                (f.parent as? ViewGroup)?.removeView(f)
+                h.root.addView(f, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (paged) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            return
+        }
         val width = (h.root.parent as? View)?.width?.takeIf { it > 0 } ?: h.root.resources.displayMetrics.widthPixels
         size(h, position, width)
         load(h, position, width)
@@ -173,6 +191,7 @@ class PageAdapter(
 
     companion object {
         private const val PLACEHOLDER_RATIO = 1.4f
+        private const val FOOTER = 1
         const val MAX_PAGED = 3f
     }
 }

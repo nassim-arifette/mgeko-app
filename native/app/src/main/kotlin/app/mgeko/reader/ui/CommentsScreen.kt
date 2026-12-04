@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -51,8 +52,9 @@ private fun List<Comment>.edit(id: Long, change: (Comment) -> Comment?): List<Co
     if (c.id == id) change(c) else if (c.replies.isEmpty()) c else c.copy(replies = c.replies.edit(id, change))
 }
 
+/** `header` is shown above the comments and scrolls away with them (the series page puts its top part there). */
 @Composable
-fun CommentsScreen(app: App, location: String) {
+fun CommentsScreen(app: App, location: String, header: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null) {
     var sort by rememberSaveable { mutableStateOf("top") }
     var items by remember { mutableStateOf<List<Comment>>(emptyList()) }
     var page by remember { mutableIntStateOf(1) }
@@ -95,11 +97,28 @@ fun CommentsScreen(app: App, location: String) {
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(SORTS) { (id, label) -> FilterChip(sort == id, { sort = id; state = Load.Busy }, { Text(label) }) }
+        val sorts: @Composable () -> Unit = {
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SORTS) { (id, label) -> FilterChip(sort == id, { sort = id; state = Load.Busy }, { Text(label) }) }
+            }
         }
-        LoadBox(state, { state = Load.Busy; attempt++ }, Modifier.weight(1f)) {
+        if (header == null) sorts()
+        // Under a header the list is always there, so the header stays while the comments load or fail.
+        LoadBox(if (header == null) state else Load.Ok(Unit), { state = Load.Busy; attempt++ }, Modifier.weight(1f)) {
             LazyColumn(Modifier.weight(1f)) {
+                if (header != null) {
+                    header()
+                    item { sorts() }
+                    val now = state
+                    if (now == Load.Busy) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
+                    if (now is Load.Failed) item {
+                        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(now.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton({ state = Load.Busy; attempt++ }) { Text("Retry") }
+                        }
+                    }
+                    if (now !is Load.Ok) return@LazyColumn
+                }
                 if (items.isEmpty()) item { Text("No comments yet.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(items, key = { it.id }) { c ->
                     CommentRow(
