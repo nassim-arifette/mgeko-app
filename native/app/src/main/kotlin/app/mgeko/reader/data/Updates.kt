@@ -23,6 +23,7 @@ import app.mgeko.reader.App
 import app.mgeko.reader.BuildConfig
 import app.mgeko.reader.MainActivity
 import app.mgeko.reader.R
+import app.mgeko.reader.site.MangaCard
 import app.mgeko.reader.site.SiteJson
 import app.mgeko.reader.site.await
 import kotlinx.coroutines.Dispatchers
@@ -39,26 +40,85 @@ import java.util.concurrent.TimeUnit
 /** "Chapter 44.5" -> 44.5; null when the label has no number. */
 fun chapterNumber(label: String?): Double? = label?.let { Regex("\\d+(?:\\.\\d+)?").find(it)?.value?.toDoubleOrNull() }
 
-/** Background check of the latest-releases feed against the library, a few requests whatever the library size. */
+/** A library series whose newest chapter is not announced yet, with that chapter's label. */
+fun unannounced(e: LibraryEntry, latest: String?, announced: Float?): String? {
+    val now = chapterNumber(latest) ?: return null
+    // Whichever is further: what was already notified, or what the library already shows.
+    val known = listOfNotNull(announced?.toDouble(), chapterNumber(e.latestChapter)).maxOrNull() ?: return null
+    return if (now > known + 1e-6) latest else null
+}
+
+class NewChapter(val entry: LibraryEntry, val label: String, val notify: Boolean)
+
+/**
+ * The library series with a chapter not announced yet. [bookmarks] are the account's bookmark cards and win over the
+ * latest-releases [feed], which only speaks for the series that are not bookmarks. A chapter already viewed on the
+ * site is recorded but not notified.
+ */
+fun newChapters(lib: Map<String, LibraryEntry>, bookmarks: List<MangaCard>, feed: List<MangaCard>, seen: Map<String, Float>): List<NewChapter> {
+    val out = LinkedHashMap<String, NewChapter>()
+    val covered = bookmarks.mapTo(HashSet()) { it.slug }
+    fun check(m: MangaCard, viewed: Boolean) {
+        val e = lib[m.slug] ?: return
+        if (m.slug in out) return
+        val label = unannounced(e, m.latest, seen[m.slug]) ?: return
+        out[m.slug] = NewChapter(e, label, !viewed)
+    }
+    for (m in bookmarks) check(m, m.latestViewed == true)
+    for (m in feed) if (m.slug !in covered) check(m, false)
+    return out.values.toList()
+}
+
+/**
+ * Background check for new chapters. Signed in, the account's bookmark pages give the latest chapter of every bookmarked series,
+ * so none is missed however large the library; the latest-releases feed covers the series that are not bookmarks, and everything when signed out.
+ */
 class ChapterCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as App
         val lib = app.db.library().all().associateBy { it.slug }
         if (lib.isEmpty()) return Result.success()
-        val seen = app.getSharedPreferences("notified", Context.MODE_PRIVATE)
+        val prefs = app.getSharedPreferences("notified", Context.MODE_PRIVATE)
+        val seen = HashMap<String, Float>()
+        for ((k, v) in prefs.all) if (v is Float) seen[k] = v
         return try {
-            for (page in 1..PAGES) for (m in app.site.latestReleases(page)) {
-                val e = lib[m.slug] ?: continue
-                val now = chapterNumber(m.latest) ?: continue
-                val known = seen.getFloat(m.slug, (chapterNumber(e.latestChapter) ?: continue).toFloat())
-                if (now <= known) continue
-                seen.edit().putFloat(m.slug, now.toFloat()).apply()
-                notify(app, m.slug, e.title, m.latest.orEmpty())
+            val bookmarks = try {
+                app.site.remoteBookmarks()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                emptyList() // Signed out.
+            }
+            val covered = bookmarks.mapTo(HashSet()) { it.slug }
+            val feed = if (lib.keys.any { it !in covered }) (1..PAGES).flatMap { app.site.latestReleases(it) } else emptyList()
+            val found = newChapters(lib, bookmarks, feed, seen)
+            if (found.isNotEmpty()) {
+                prefs.edit().apply { for (f in found) putFloat(f.entry.slug, chapterNumber(f.label)!!.toFloat()) }.apply()
+                val news = found.filter { it.notify }
+                // A long absence can bring dozens at once: one line then, instead of a pile.
+                if (news.size > MAX_SEPARATE) notifyMany(app, news) else for (f in news) notify(app, f.entry.slug, f.entry.title, f.label)
             }
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             app.log.add("chapters.check", e)
             Result.retry()
+        }
+    }
+
+    private fun notifyMany(ctx: Context, news: List<NewChapter>) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "New chapters", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val titles = news.take(5).joinToString(", ") { it.entry.title } + if (news.size > 5) "…" else ""
+        val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_chapter).setContentTitle("${news.size} series have new chapters").setContentText(titles)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(titles)).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
+        try {
+            nm.notify(0, n)
+        } catch (_: SecurityException) {
+            // Notification permission not granted.
         }
     }
 
@@ -78,6 +138,7 @@ class ChapterCheckWorker(context: Context, params: WorkerParameters) : Coroutine
     companion object {
         private const val CHANNEL = "new-chapters"
         private const val PAGES = 4
+        private const val MAX_SEPARATE = 6
 
         fun schedule(context: Context, on: Boolean) {
             val wm = WorkManager.getInstance(context)

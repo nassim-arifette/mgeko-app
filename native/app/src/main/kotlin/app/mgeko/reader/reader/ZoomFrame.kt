@@ -5,6 +5,8 @@ import android.content.Context
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.recyclerview.widget.RecyclerView
 
@@ -18,8 +20,29 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
         private set
     private var owning = false
 
+    /** The end-of-chapter block, an item of the list that keeps its normal size whatever the zoom. */
+    var footer: View? = null
+    /** The part of [footer] that scrolls by itself: a drag started elsewhere on the footer scrolls the list. */
+    var footerScroller: View? = null
+    private var onFooter = false
+    private var footerDrag = false
+    private var downY = 0f
+    private var lastY = 0f
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val spot = IntArray(2)
+    private val here = IntArray(2)
+
     init {
+        clipChildren = false
+        list.clipChildren = false
         addView(list, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        list.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+            override fun onChildViewAttachedToWindow(view: View) {
+                if (view is FooterBox) place(scale, list.translationX, list.translationY)
+            }
+
+            override fun onChildViewDetachedFromWindow(view: View) = Unit
+        })
         list.pivotX = 0f
         list.pivotY = 0f
     }
@@ -33,6 +56,62 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
         if (list.layoutParams.height != h) list.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, h)
         list.translationX = if (s < 1f) width * (1 - s) / 2 else tx.coerceIn(width * (1 - s), 0f)
         list.translationY = if (s < 1f) 0f else ty.coerceIn(height * (1 - s), 0f)
+        footer?.let { f ->
+            // The opposite of the list's zoom and sideways shift, so the block fills the screen width at 1x.
+            f.pivotX = 0f
+            f.pivotY = 0f
+            f.scaleX = 1 / s
+            f.scaleY = 1 / s
+            f.translationX = -list.translationX / s
+            (f.parent as? FooterBox)?.zoom = s
+        }
+    }
+
+    /** Where a view of the footer is on this frame, when the touch at (x, y) is on it. */
+    private fun hits(v: View?, x: Float, y: Float): Boolean {
+        if (v == null || !v.isAttachedToWindow || footer?.parent !is FooterBox) return false
+        v.getLocationInWindow(spot)
+        getLocationInWindow(here)
+        val left = spot[0] - here[0]
+        val top = spot[1] - here[1]
+        return x >= left && x < left + v.width && y >= top && y < top + v.height
+    }
+
+    /** A touch on the zoomed footer goes straight to it, at its real place on the screen. */
+    private fun toFooter(ev: MotionEvent, action: Int = ev.action) {
+        val f = footer ?: return
+        f.getLocationInWindow(spot)
+        getLocationInWindow(here)
+        val e = MotionEvent.obtain(ev)
+        e.action = action
+        e.offsetLocation((here[0] - spot[0]).toFloat(), (here[1] - spot[1]).toFloat())
+        f.dispatchTouchEvent(e)
+        e.recycle()
+    }
+
+    private fun footerTouch(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                footerDrag = false
+                downY = ev.y
+                lastY = ev.y
+                list.stopScroll()
+                toFooter(ev)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!footerDrag && !hits(footerScroller, ev.x, downY) && Math.abs(ev.y - downY) > slop) {
+                    footerDrag = true
+                    toFooter(ev, MotionEvent.ACTION_CANCEL)
+                }
+                if (footerDrag) list.scrollBy(0, ((lastY - ev.y) / scale).toInt()) else toFooter(ev)
+                lastY = ev.y
+            }
+            else -> {
+                if (!footerDrag) toFooter(ev)
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) onFooter = false
+            }
+        }
+        return true
     }
 
     /** Sets the zoom from the reader's buttons or the saved value, keeping the middle of the screen in place. */
@@ -88,6 +167,8 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
     })
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) onFooter = scale != 1f && hits(footer, ev.x, ev.y)
+        if (onFooter) return footerTouch(ev)
         pinch.onTouchEvent(ev)
         if (scale <= 1f && ev.pointerCount == 1 && !owning) return super.dispatchTouchEvent(ev)
         if (!owning) {
@@ -106,5 +187,32 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
     companion object {
         const val MIN_SCALE = 0.5f
         const val MAX_SCALE = 3f
+    }
+}
+
+/** Holds the end-of-chapter block in the zoomed list: as tall as the block looks once the zoom is undone. */
+@SuppressLint("ViewConstructor")
+class FooterBox(context: Context) : FrameLayout(context) {
+    var zoom = 1f
+        set(v) {
+            if (field != v) {
+                field = v
+                requestLayout()
+            }
+        }
+
+    init {
+        clipChildren = false
+    }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val w = MeasureSpec.getSize(widthSpec)
+        val child = getChildAt(0) ?: return setMeasuredDimension(w, 0)
+        child.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        setMeasuredDimension(w, Math.ceil((child.measuredHeight / zoom).toDouble()).toInt())
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        getChildAt(0)?.let { it.layout(0, 0, it.measuredWidth, it.measuredHeight) }
     }
 }

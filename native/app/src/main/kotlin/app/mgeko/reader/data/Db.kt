@@ -108,6 +108,8 @@ interface ReadDao {
     @Query("SELECT chapterId FROM read WHERE slug = :slug") suspend fun of(slug: String): List<String>
     @Query("SELECT * FROM read") suspend fun all(): List<ReadChapter>
     @Query("SELECT * FROM read") fun watchAll(): Flow<List<ReadChapter>>
+    /** The latest chapters of library series that are read: all the "New" badges need. */
+    @Query("SELECT r.chapterId FROM read r JOIN library l ON l.slug = r.slug AND l.latestId = r.chapterId") fun watchLatestRead(): Flow<List<String>>
     @Upsert suspend fun add(e: List<ReadChapter>)
     @Query("DELETE FROM read WHERE slug = :slug AND chapterId IN (:ids)") suspend fun remove(slug: String, ids: List<String>)
 

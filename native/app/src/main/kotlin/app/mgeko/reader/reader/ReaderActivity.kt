@@ -341,6 +341,7 @@ class ReaderActivity : ComponentActivity() {
         val gap = if (s.readerGap && !paged) (8 * resources.displayMetrics.density).toInt() else 0
         // The end panel is the item after the last page: a screen of its own in paged mode, under the last page otherwise.
         (endPanel.parent as? ViewGroup)?.removeView(endPanel)
+        endPanel.apply { scaleX = 1f; scaleY = 1f; translationX = 0f }
         val screen = resources.displayMetrics.heightPixels
         endPanel.setPadding(32, if (paged) (56 * resources.displayMetrics.density).toInt() else 16, 32, 8)
         endComments.layoutParams = if (paged) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f) else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (screen * 0.7f).toInt())
@@ -379,7 +380,11 @@ class ReaderActivity : ComponentActivity() {
                     if (p != RecyclerView.NO_POSITION && p != position) moved(p, adapter)
                 }
             })
-        }, ::toggleBars, ::zoomed).apply { zoomTo(s.readerZoom) }
+        }, ::toggleBars, ::zoomed).apply {
+            footer = endPanel
+            footerScroller = endComments
+            zoomTo(s.readerZoom)
+        }
         zoomLabel.text = "${Math.round((if (paged) s.pagedZoom else s.readerZoom) * 100)}%"
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         title.text = "${c.mangaTitle} · ${c.name}"

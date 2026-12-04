@@ -375,12 +375,12 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
     var importing by remember { mutableStateOf(false) }
     var imported by remember { mutableStateOf<String?>(null) }
     val entries by app.db.library().watch().collectAsState(emptyList())
-    val read by app.db.read().watchAll().collectAsState(emptyList())
+    val read by app.db.read().watchLatestRead().collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val toast = { text: String -> android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show() }
-    val readIds = remember(read) { read.mapTo(HashSet()) { it.chapterId } }
+    val readIds = remember(read) { read.toHashSet() }
     var sort by rememberSaveable { mutableStateOf("unread") }
     val shown = remember(entries, query, readIds, sort) {
         entries.filter { it.title.contains(query.trim(), ignoreCase = true) }.sortedWith(

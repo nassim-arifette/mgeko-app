@@ -69,7 +69,7 @@ class PageAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val ctx = parent.context
         if (viewType == FOOTER) {
-            val box = FrameLayout(ctx).apply {
+            val box = (if (paged) FrameLayout(ctx) else FooterBox(ctx)).apply {
                 layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (paged) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             return Holder(box, SubsamplingScaleImageView(ctx), ProgressBar(ctx), TextView(ctx))
