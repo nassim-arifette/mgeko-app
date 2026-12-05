@@ -185,8 +185,8 @@ class PageAdapter(
     }
 
     /** Fetches the files of the pages after `position` so they are on disk before they scroll in. */
-    fun preload(position: Int, count: Int = 3) {
-        for (i in position + 1..minOf(position + count, pages.size - 1)) scope.launch { runCatching { store.get(chapterId, i, pages[i]) } }
+    fun preload(position: Int, count: Int = 6) {
+        for (i in position + 1..minOf(position + count, pages.size - 1)) scope.launch { runCatching { store.get(chapterId, i, pages[i], visible = false) } }
     }
 
     companion object {

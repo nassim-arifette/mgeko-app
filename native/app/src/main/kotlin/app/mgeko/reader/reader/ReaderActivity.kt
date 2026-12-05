@@ -84,6 +84,11 @@ class ReaderActivity : ComponentActivity() {
         open(savedInstanceState?.getString("chapter") ?: intent.getStringExtra(EXTRA_CHAPTER)!!)
     }
 
+    override fun onDestroy() {
+        store.close()
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("chapter", chapter?.id ?: intent.getStringExtra(EXTRA_CHAPTER))

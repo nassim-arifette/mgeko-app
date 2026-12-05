@@ -3,8 +3,16 @@ package app.mgeko.reader.reader
 import android.graphics.BitmapFactory
 import app.mgeko.reader.site.await
 import app.mgeko.reader.site.withFallbackHost
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -15,7 +23,6 @@ import okio.sink
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 
 /** A page image on disk with its pixel size, which is all the reader needs to lay it out before decoding anything. */
 class PageFile(val file: File, val width: Int, val height: Int)
@@ -25,8 +32,13 @@ class PageFile(val file: File, val width: Int, val height: Int)
  * there by region. Downloaded chapters are served from their own folder; everything else lives in a size-bounded cache.
  */
 class PageStore(private val client: OkHttpClient, private val cacheDir: File, private val folder: (String) -> File) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val network = Semaphore(4)
-    private val flying = ConcurrentHashMap<String, CompletableDeferred<PageFile>>()
+    private val ahead = Semaphore(2)
+    private val flying = HashMap<String, Deferred<PageFile>>()
+
+    /** Pages a visible holder is waiting for. Read-ahead downloads wait while there are any, so they never share its bandwidth. */
+    private val urgent = MutableStateFlow(emptySet<String>())
 
     /** A saved page: `0007.img`, or `7.img` as written by 3.0.0. */
     fun downloadedFile(chapterId: String, index: Int): File {
@@ -39,31 +51,43 @@ class PageStore(private val client: OkHttpClient, private val cacheDir: File, pr
         return File(cacheDir, h)
     }
 
-    /** The page as a local file, fetching it first when needed. Concurrent calls for one page share a single download. */
-    suspend fun get(chapterId: String, index: Int, url: String): PageFile {
+    /**
+     * The page as a local file, fetching it first when needed. Calls for one page share a single download, which keeps going
+     * when a caller is cancelled (a page scrolled away is usually scrolled back to). `visible` is false for read-ahead.
+     */
+    suspend fun get(chapterId: String, index: Int, url: String, visible: Boolean = true): PageFile {
         val key = "$chapterId/$index"
-        flying[key]?.let { return it.await() }
-        val mine = CompletableDeferred<PageFile>()
-        flying.putIfAbsent(key, mine)?.let { return it.await() }
+        if (visible) urgent.update { it + key }
         try {
-            val page = withContext(Dispatchers.IO) {
-                val saved = downloadedFile(chapterId, index)
-                val file = if (saved.exists()) saved else cacheFile(url).also { if (!it.exists()) network.withPermit { fetch(url, it) } }
-                file.setLastModified(System.currentTimeMillis())
-                measure(file) ?: run {
-                    if (file != saved) file.delete()
-                    throw IOException("Not an image")
+            val job = synchronized(flying) {
+                flying[key] ?: scope.async(start = CoroutineStart.LAZY) { load(key, chapterId, index, url) }.also { d ->
+                    flying[key] = d
+                    d.invokeOnCompletion { synchronized(flying) { if (flying[key] === d) flying.remove(key) } }
+                    d.start()
                 }
             }
-            mine.complete(page)
-            return page
-        } catch (e: Throwable) {
-            mine.completeExceptionally(e)
-            throw e
+            return job.await()
         } finally {
-            flying.remove(key, mine)
+            if (visible) urgent.update { it - key }
         }
     }
+
+    private suspend fun load(key: String, chapterId: String, index: Int, url: String): PageFile {
+        val saved = downloadedFile(chapterId, index)
+        val file = if (saved.exists()) saved else cacheFile(url)
+        if (!file.exists()) {
+            val now = urgent.first { it.isEmpty() || key in it }
+            if (key in now) network.withPermit { fetch(url, file) } else ahead.withPermit { network.withPermit { fetch(url, file) } }
+        }
+        file.setLastModified(System.currentTimeMillis())
+        return measure(file) ?: run {
+            if (file != saved) file.delete()
+            throw IOException("Not an image")
+        }
+    }
+
+    /** Stops the downloads still running; call when the reader closes. */
+    fun close() = scope.cancel()
 
     /** Streams `url` to `target`, trying the site's second image host when the first one fails. */
     suspend fun fetch(url: String, target: File) {
