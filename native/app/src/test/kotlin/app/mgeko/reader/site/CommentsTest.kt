@@ -36,4 +36,12 @@ class CommentsTest {
         assertEquals("1 month ago", shortAge("1 month, 4 weeks ago"))
         assertEquals("3 days ago", shortAge("3 days ago"))
     }
+
+    @Test
+    fun repliesAreOrderedUnderTheCommentTheyAnswer() {
+        fun c(id: Long, parent: Long?, replies: List<Comment> = emptyList()) =
+            Comment(id, "a$id", "", emptyList(), false, "", "", 0, 0, false, false, false, "", null, 0, null, replies, parent)
+        val root = c(1, null, listOf(c(2, 1), c(3, 2), c(4, 1), c(5, 4), c(6, 3), c(7, 99)))
+        assertEquals(listOf(2L to 1, 3L to 2, 6L to 3, 4L to 1, 5L to 2, 7L to 1), threadOrder(root).map { it.first.id to it.second })
+    }
 }

@@ -33,6 +33,8 @@ data class Comment(
     val replyCount: Int,
     val nextReplyPage: Int?,
     val replies: List<Comment>,
+    /** The comment this one answers; replies come flat from the site, in one list under their thread. */
+    val parent: Long? = null,
 )
 
 @Serializable
@@ -53,6 +55,7 @@ data class RawComment(
     @SerialName("reply_count") val replyCount: Int = 0,
     @SerialName("next_reply_page") val nextReplyPage: Int? = null,
     val replies: List<RawComment> = emptyList(),
+    val parent: Long? = null,
     val redacted: Boolean = false,
 )
 
@@ -84,7 +87,7 @@ fun RawComment.toComment(): Comment {
     return Comment(
         id, author.ifEmpty { "Anonymous" }, text, images, truncated,
         if (thumb.isEmpty() || thumb.startsWith("http")) thumb else IMG_HOST + thumb,
-        added, likes, dislikes, spoiler, canDelete, canEdit, if (role == "MEMBER") "" else role, replyTo, replyCount, nextReplyPage, replies.map { it.toComment() },
+        added, likes, dislikes, spoiler, canDelete, canEdit, if (role == "MEMBER") "" else role, replyTo, replyCount, nextReplyPage, replies.map { it.toComment() }, parent,
     )
 }
 
@@ -215,4 +218,22 @@ class Comments(private val http: Http) {
             "spam_limit" to "Too many comments, try again later.",
         )
     }
+}
+
+/** The replies of a thread in reading order, each under the comment it answers, with its nesting level (1 = answers the thread). */
+fun threadOrder(root: Comment): List<Pair<Comment, Int>> {
+    val ids = root.replies.mapTo(HashSet()) { it.id }
+    val under = root.replies.groupBy { r -> r.parent?.takeIf { it in ids && it != r.id } ?: root.id }
+    val out = ArrayList<Pair<Comment, Int>>(root.replies.size)
+    val seen = HashSet<Long>()
+    fun walk(id: Long, depth: Int) {
+        for (r in under[id].orEmpty()) if (seen.add(r.id)) {
+            out += r to depth
+            walk(r.id, depth + 1)
+        }
+    }
+    walk(root.id, 1)
+    // A loop in the site's data would leave replies out: they go at the end.
+    for (r in root.replies) if (seen.add(r.id)) out += r to 1
+    return out
 }

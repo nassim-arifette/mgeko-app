@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mgeko.reader.App
 import app.mgeko.reader.site.Comment
+import app.mgeko.reader.site.threadOrder
 import app.mgeko.reader.site.Notif
 import app.mgeko.reader.site.notifParts
 import app.mgeko.reader.site.shortAge
@@ -238,12 +239,13 @@ private fun CommentRow(
 ) {
     var revealed by remember(c.id) { mutableStateOf(!c.spoiler) }
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth().padding(start = (12 + 28 * depth).dp, end = 12.dp, top = 10.dp)) {
+    // Deep answers stop moving right after a few levels, so the text keeps a readable width.
+    Column(Modifier.fillMaxWidth().padding(start = (12 + 22 * minOf(depth, 4)).dp, end = 12.dp, top = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(c.thumb.ifEmpty { null }, null, contentScale = ContentScale.Crop, modifier = Modifier.size(28.dp).clip(CircleShape))
-            Text(c.author, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
-            if (c.role.isNotEmpty()) Text(c.role, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 6.dp))
-            Text(c.added, fontSize = 11.sp, color = dim, modifier = Modifier.padding(start = 8.dp))
+            Text(c.author, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp))
+            if (c.role.isNotEmpty()) Text(c.role, fontSize = 10.sp, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 6.dp))
+            Text(c.added, fontSize = 11.sp, maxLines = 1, softWrap = false, color = dim, modifier = Modifier.padding(start = 8.dp))
         }
         if (c.replyTo != null && depth > 0) Text("@${c.replyTo}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
         if (!revealed) {
@@ -262,7 +264,7 @@ private fun CommentRow(
         }
     }
     if (depth == 0) {
-        for (r in c.replies) CommentRow(r, 1, onVote, onReply, onEdit, onDelete, onExpand, onMoreReplies)
+        for ((r, d) in remember(c.replies) { threadOrder(c) }) androidx.compose.runtime.key(r.id) { CommentRow(r, d, onVote, onReply, onEdit, onDelete, onExpand, onMoreReplies) }
         if (c.nextReplyPage != null) Text("More replies", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, modifier = Modifier.padding(start = 40.dp).clickable { onMoreReplies(c) }.padding(vertical = 6.dp))
     }
 }

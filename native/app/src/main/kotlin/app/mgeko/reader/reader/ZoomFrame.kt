@@ -26,6 +26,7 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
     var footerScroller: View? = null
     private var onFooter = false
     private var footerDrag = false
+    private var speed: android.view.VelocityTracker? = null
     private var downY = 0f
     private var lastY = 0f
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -93,6 +94,8 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 footerDrag = false
+                speed?.recycle()
+                speed = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
                 downY = ev.y
                 lastY = ev.y
                 list.stopScroll()
@@ -103,12 +106,23 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
                     footerDrag = true
                     toFooter(ev, MotionEvent.ACTION_CANCEL)
                 }
+                speed?.addMovement(ev)
                 if (footerDrag) list.scrollBy(0, ((lastY - ev.y) / scale).toInt()) else toFooter(ev)
                 lastY = ev.y
             }
             else -> {
                 if (!footerDrag) toFooter(ev)
-                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) onFooter = false
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    // The list keeps going after a quick drag, as it does on the pages.
+                    if (footerDrag && ev.actionMasked == MotionEvent.ACTION_UP) speed?.let {
+                        it.addMovement(ev)
+                        it.computeCurrentVelocity(1000)
+                        list.fling(0, (-it.yVelocity / scale).toInt())
+                    }
+                    speed?.recycle()
+                    speed = null
+                    onFooter = false
+                }
             }
         }
         return true
