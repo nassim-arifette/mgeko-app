@@ -68,9 +68,13 @@ private fun List<Comment>.edit(id: Long, change: (Comment) -> Comment?): List<Co
     if (c.id == id) change(c) else if (c.replies.isEmpty()) c else c.copy(replies = c.replies.edit(id, change))
 }
 
-/** `header` is shown above the comments and scrolls away with them (the series page puts its top part there). */
+/**
+ * `composerFirst` puts the comment field under the sort chips instead of under the list. `embedded` also lays everything out at
+ * full height without scrolling, for a parent that does the scrolling.
+ * `header` is shown above the comments and scrolls away with them (the series page puts its top part there).
+ */
 @Composable
-fun CommentsScreen(app: App, location: String, header: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null) {
+fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, embedded: Boolean = false, header: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null) {
     var sort by rememberSaveable { mutableStateOf("top") }
     var items by remember { mutableStateOf<List<Comment>>(emptyList()) }
     var page by remember { mutableIntStateOf(1) }
@@ -112,13 +116,90 @@ fun CommentsScreen(app: App, location: String, header: (androidx.compose.foundat
         }
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(if (embedded) Modifier.fillMaxWidth().imePadding() else Modifier.fillMaxSize().imePadding()) {
         val sorts: @Composable () -> Unit = {
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(SORTS) { (id, label) -> FilterChip(sort == id, { sort = id; state = Load.Busy }, { Text(label) }) }
             }
         }
+        val row: @Composable (Comment) -> Unit = { c ->
+            CommentRow(
+                c, depth = 0,
+                onVote = { t, up -> act { val (l, d, _) = app.comments.vote(t.id, up); items = items.edit(t.id) { it.copy(likes = l, dislikes = d) } } },
+                onReply = { t -> editing = null; replyTo = t },
+                onEdit = { t -> act { val full = if (t.truncated) app.comments.full(location, t.id) else t; replyTo = null; editing = full; draft = full.text } },
+                onDelete = { t -> act { app.comments.delete(t.id); items = items.edit(t.id) { null } } },
+                onExpand = { t -> act { val full = app.comments.full(location, t.id); items = items.edit(t.id) { it.copy(text = full.text, images = full.images, truncated = false) } } },
+                onMoreReplies = { t ->
+                    act {
+                        val (more, next) = app.comments.replies(location, t.id, t.nextReplyPage ?: 1)
+                        val have = t.replies.mapTo(HashSet()) { it.id }
+                        items = items.edit(t.id) { it.copy(replies = it.replies + more.filter { r -> r.id !in have }, nextReplyPage = next) }
+                    }
+                },
+            )
+        }
+        val more: @Composable () -> Unit = {
+            TextButton({ act { val r = app.comments.list(location, page + 1, sort); val have = items.mapTo(HashSet()) { it.id }; items = items + r.items.filter { it.id !in have }; page = r.page; lastPage = r.lastPage } }, Modifier.fillMaxWidth()) { Text("More comments") }
+        }
+        val composer: @Composable () -> Unit = {
+            note?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp)) }
+            if (user == null) {
+                Text("Sign in from Settings to comment.", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            } else {
+                val target = editing ?: replyTo
+                if (target != null) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (editing != null) "Editing your comment" else "Replying to ${target.author}", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton({ if (editing != null) draft = ""; editing = null; replyTo = null }) { Text("Cancel") }
+                }
+                Row(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+                    OutlinedTextField(draft, { draft = it }, placeholder = { Text("Add a comment") }, modifier = Modifier.weight(1f).heightIn(max = 140.dp))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (editing == null) Text(if (spoiler) "Spoiler ✓" else "Spoiler", fontSize = 11.sp, color = if (spoiler) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { spoiler = !spoiler }.padding(6.dp))
+                        TextButton(enabled = !busy && draft.isNotBlank(), onClick = {
+                            act {
+                                val text = draft.trim()
+                                val e = editing
+                                val r = replyTo
+                                if (e != null) {
+                                    app.comments.edit(e.id, text)
+                                    items = items.edit(e.id) { it.copy(text = text, truncated = false) }
+                                } else {
+                                    val made = app.comments.add(location, text, spoiler, r?.id)
+                                    // A reply is attached to its thread; anything the site does not echo back is fetched again.
+                                    if (made == null) attempt++
+                                    else if (r == null) items = listOf(made) + items
+                                    else {
+                                        val root = items.firstOrNull { it.id == r.id || it.replies.any { x -> x.id == r.id } }
+                                        if (root == null) attempt++ else items = items.edit(root.id) { it.copy(replies = it.replies + made, replyCount = it.replyCount + 1) }
+                                    }
+                                }
+                                draft = ""; spoiler = false; editing = null; replyTo = null
+                            }
+                        }) { Text(if (editing != null) "Save" else "Send") }
+                    }
+                }
+            }
+        }
+        if (embedded) {
+            sorts()
+            composer()
+            when (val now = state) {
+                Load.Busy -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+                is Load.Failed -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(now.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton({ state = Load.Busy; attempt++ }) { Text("Retry") }
+                }
+                is Load.Ok -> {
+                    if (items.isEmpty()) Text("No comments yet.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    for (c in items) androidx.compose.runtime.key(c.id) { row(c) }
+                    if (page < lastPage) more()
+                }
+            }
+            return@Column
+        }
         if (header == null) sorts()
+        if (composerFirst) composer()
         // Under a header the list is always there, so the header stays while the comments load or fail.
         LoadBox(if (header == null) state else Load.Ok(Unit), { state = Load.Busy; attempt++ }, Modifier.weight(1f)) {
             LazyColumn(Modifier.weight(1f)) {
@@ -136,65 +217,11 @@ fun CommentsScreen(app: App, location: String, header: (androidx.compose.foundat
                     if (now !is Load.Ok) return@LazyColumn
                 }
                 if (items.isEmpty()) item { Text("No comments yet.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(items, key = { it.id }) { c ->
-                    CommentRow(
-                        c, depth = 0,
-                        onVote = { t, up -> act { val (l, d, _) = app.comments.vote(t.id, up); items = items.edit(t.id) { it.copy(likes = l, dislikes = d) } } },
-                        onReply = { t -> editing = null; replyTo = t },
-                        onEdit = { t -> act { val full = if (t.truncated) app.comments.full(location, t.id) else t; replyTo = null; editing = full; draft = full.text } },
-                        onDelete = { t -> act { app.comments.delete(t.id); items = items.edit(t.id) { null } } },
-                        onExpand = { t -> act { val full = app.comments.full(location, t.id); items = items.edit(t.id) { it.copy(text = full.text, images = full.images, truncated = false) } } },
-                        onMoreReplies = { t ->
-                            act {
-                                val (more, next) = app.comments.replies(location, t.id, t.nextReplyPage ?: 1)
-                                val have = t.replies.mapTo(HashSet()) { it.id }
-                                items = items.edit(t.id) { it.copy(replies = it.replies + more.filter { r -> r.id !in have }, nextReplyPage = next) }
-                            }
-                        },
-                    )
-                }
-                if (page < lastPage) item {
-                    TextButton({ act { val r = app.comments.list(location, page + 1, sort); val have = items.mapTo(HashSet()) { it.id }; items = items + r.items.filter { it.id !in have }; page = r.page; lastPage = r.lastPage } }, Modifier.fillMaxWidth()) { Text("More comments") }
-                }
+                items(items, key = { it.id }) { c -> row(c) }
+                if (page < lastPage) item { more() }
             }
         }
-        note?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp)) }
-        if (user == null) {
-            Text("Sign in from Settings to comment.", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        } else {
-            val target = editing ?: replyTo
-            if (target != null) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (editing != null) "Editing your comment" else "Replying to ${target.author}", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton({ if (editing != null) draft = ""; editing = null; replyTo = null }) { Text("Cancel") }
-            }
-            Row(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-                OutlinedTextField(draft, { draft = it }, placeholder = { Text("Add a comment") }, modifier = Modifier.weight(1f).heightIn(max = 140.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (editing == null) Text(if (spoiler) "Spoiler ✓" else "Spoiler", fontSize = 11.sp, color = if (spoiler) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { spoiler = !spoiler }.padding(6.dp))
-                    TextButton(enabled = !busy && draft.isNotBlank(), onClick = {
-                        act {
-                            val text = draft.trim()
-                            val e = editing
-                            val r = replyTo
-                            if (e != null) {
-                                app.comments.edit(e.id, text)
-                                items = items.edit(e.id) { it.copy(text = text, truncated = false) }
-                            } else {
-                                val made = app.comments.add(location, text, spoiler, r?.id)
-                                // A reply is attached to its thread; anything the site does not echo back is fetched again.
-                                if (made == null) attempt++
-                                else if (r == null) items = listOf(made) + items
-                                else {
-                                    val root = items.firstOrNull { it.id == r.id || it.replies.any { x -> x.id == r.id } }
-                                    if (root == null) attempt++ else items = items.edit(root.id) { it.copy(replies = it.replies + made, replyCount = it.replyCount + 1) }
-                                }
-                            }
-                            draft = ""; spoiler = false; editing = null; replyTo = null
-                        }
-                    }) { Text(if (editing != null) "Save" else "Send") }
-                }
-            }
-        }
+        if (!composerFirst) composer()
     }
 }
 

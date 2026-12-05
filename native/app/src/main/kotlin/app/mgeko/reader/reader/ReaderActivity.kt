@@ -347,13 +347,12 @@ class ReaderActivity : ComponentActivity() {
         // The end panel is the item after the last page: a screen of its own in paged mode, under the last page otherwise.
         (endPanel.parent as? ViewGroup)?.removeView(endPanel)
         endPanel.apply { scaleX = 1f; scaleY = 1f; translationX = 0f }
-        val screen = resources.displayMetrics.heightPixels
         endPanel.setPadding(32, if (paged) (56 * resources.displayMetrics.density).toInt() else 16, 32, 8)
-        endComments.layoutParams = if (paged) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f) else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (screen * 0.7f).toInt())
+        endComments.layoutParams = if (paged) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f) else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         endComments.setContent {
             // The reader is always dark, whatever the theme of the app.
             MgekoTheme("dark") {
-                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color.Black, contentColor = androidx.compose.ui.graphics.Color.White) { androidx.compose.runtime.key(c.id) { CommentsScreen(app, c.id) } }
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color.Black, contentColor = androidx.compose.ui.graphics.Color.White) { androidx.compose.runtime.key(c.id) { CommentsScreen(app, c.id, composerFirst = true, embedded = !paged) } }
             }
         }
         val adapter = PageAdapter(lifecycleScope, store, c.id, c.pages, paged, gap, ::toggleBars, s.pagedZoom, ::zoomed, endPanel)
@@ -387,7 +386,7 @@ class ReaderActivity : ComponentActivity() {
             })
         }, ::toggleBars, ::zoomed).apply {
             footer = endPanel
-            footerScroller = endComments
+            footerScroller = if (paged) endComments else null
             zoomTo(s.readerZoom)
         }
         zoomLabel.text = "${Math.round((if (paged) s.pagedZoom else s.readerZoom) * 100)}%"
