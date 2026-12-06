@@ -447,6 +447,16 @@ class ReaderActivity : ComponentActivity() {
             setItemViewCacheSize(0)
             this.adapter = adapter
             lm.scrollToPositionWithOffset(position, 0)
+            // A page is as tall as the list's width makes it: after a rotation every page is sized again, and the one being read stays in place.
+            addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
+                if (r - l != or - ol && or - ol > 0) {
+                    val at = position
+                    post {
+                        adapter.notifyItemRangeChanged(0, c.pages.size)
+                        lm.scrollToPositionWithOffset(at, 0)
+                    }
+                }
+            }
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                     // The page under the middle of the screen is the one being read.
