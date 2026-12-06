@@ -49,6 +49,9 @@ class ReaderActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var bars: View
     private lateinit var title: TextView
+    private lateinit var subtitle: TextView
+    private lateinit var modeLabel: TextView
+    private lateinit var prevBig: TextView
     private lateinit var counter: TextView
     private lateinit var slider: android.widget.SeekBar
     private var pages: PageAdapter? = null
@@ -103,24 +106,74 @@ class ReaderActivity : ComponentActivity() {
         setOnClickListener { onClick() }
     }
 
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun round(color: Int, radius: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+
+    private fun scrim(from: Int, to: Int) = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(from, to))
+
+    private fun pill(text: String, onClick: () -> Unit) = label(text, onClick).apply {
+        textSize = 13f
+        isSingleLine = true
+        background = round(0x22FFFFFF, 18)
+        setPadding(dp(14), dp(9), dp(14), dp(9))
+    }
+
+    /** A white 24x24 icon drawn from its path, in a round touch target. */
+    private fun icon(path: String, description: String, size: Int = 48, onClick: () -> Unit) = android.widget.ImageView(this).apply {
+        val shape = androidx.core.graphics.PathParser.createPathFromPathData(path)
+        setImageDrawable(object : android.graphics.drawable.Drawable() {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            override fun draw(canvas: android.graphics.Canvas) {
+                val k = bounds.width() / 24f
+                canvas.save()
+                canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+                canvas.scale(k, k)
+                canvas.drawPath(shape, paint)
+                canvas.restore()
+            }
+            override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+            override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+            @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+            override fun getIntrinsicWidth() = dp(22)
+            override fun getIntrinsicHeight() = dp(22)
+        })
+        scaleType = android.widget.ImageView.ScaleType.CENTER
+        contentDescription = description
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+        val out = android.util.TypedValue()
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)
+        setBackgroundResource(out.resourceId)
+        setOnClickListener { onClick() }
+    }
+
     private fun buildBars() {
-        title = label("") {
+        val openSeries = {
             chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://manga/" + Uri.encode(it.mangaSlug)), this@ReaderActivity, MainActivity::class.java)) }
-        }.apply { setPadding(0, 32, 0, 32); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
-        counter = label("") {}
-        prev = label("‹ Prev") { chapter?.prev?.let(::switchTo) }.apply { setPadding(28, 32, 20, 32) }
-        next = label("Next ›") { chapter?.next?.let(::switchTo) }.apply { setPadding(20, 32, 28, 32) }
-        val mode = label("Mode") { cycleMode() }
+            Unit
+        }
+        title = label("", openSeries).apply { setPadding(0, 0, 0, 0); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
+        subtitle = label("", openSeries).apply { setPadding(0, dp(2), 0, 0); textSize = 12f; alpha = 0.7f; isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
+        counter = label("") {}.apply { textSize = 13f; gravity = Gravity.CENTER; setPadding(dp(4), 0, dp(4), 0); isSingleLine = true }
+        prev = pill("‹ Prev") { chapter?.prev?.let(::switchTo) }
+        next = pill("Next ›") { chapter?.next?.let(::switchTo) }
+        modeLabel = pill("Mode") { cycleMode() }
         val top = LinearLayout(this).apply {
-            setBackgroundColor(0xCC000000.toInt())
-            addView(label("←") { finish() })
-            addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(mode)
+            gravity = Gravity.CENTER_VERTICAL
+            background = scrim(0xE6000000.toInt(), 0x00000000)
+            addView(icon(BACK, "Back") { finish() })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(title)
+                addView(subtitle)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(modeLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8); marginEnd = dp(12) })
         }
         slider = android.widget.SeekBar(this).apply {
             val pink = android.content.res.ColorStateList.valueOf(0xFFFF4D8D.toInt())
             progressTintList = pink
             thumbTintList = pink
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x66FFFFFF)
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: android.widget.SeekBar, p: Int, fromUser: Boolean) {
                     if (fromUser) jump(p)
@@ -129,18 +182,28 @@ class ReaderActivity : ComponentActivity() {
                 override fun onStopTrackingTouch(bar: android.widget.SeekBar) {}
             })
         }
-        zoomLabel = label("100%") { zoomBy(null) }
+        zoomLabel = label("100%") { zoomBy(null) }.apply { textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)); minWidth = dp(40) }
+        // First row: start of the chapter, the page slider, end of the chapter.
+        val seek = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(icon(TO_TOP, "Go to the start of the chapter") { jump(0) })
+            addView(slider, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(icon(TO_END, "Go to the end of the chapter") { jump(Int.MAX_VALUE) })
+        }
         val nav = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(8), dp(4))
             addView(prev)
-            // The counter keeps its full width; the free space goes on both sides of it.
-            addView(View(this@ReaderActivity), LinearLayout.LayoutParams(0, 0, 1f))
-            addView(counter.apply { gravity = Gravity.CENTER; setPadding(0, 32, 0, 32); isSingleLine = true })
-            addView(View(this@ReaderActivity), LinearLayout.LayoutParams(0, 0, 1f))
+            addView(counter, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             // Zoom: − and +, and a tap on the percentage puts it back to 100%.
-            addView(label("−") { zoomBy(-0.1f) }.apply { setPadding(16, 32, 16, 32) })
-            addView(zoomLabel.apply { setPadding(8, 32, 8, 32) })
-            addView(label("+") { zoomBy(0.1f) }.apply { setPadding(16, 32, 16, 32) })
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = round(0x22FFFFFF, 18)
+                addView(icon(MINUS, "Zoom out", 36) { zoomBy(-0.1f) })
+                addView(zoomLabel)
+                addView(icon(PLUS, "Zoom in", 36) { zoomBy(0.1f) })
+            })
+            addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
             addView(next)
         }
         // Shown only at the end of the chapter: reactions, comments, and where to go next.
@@ -162,6 +225,8 @@ class ReaderActivity : ComponentActivity() {
             addView(caughtUp)
             addView(LinearLayout(context).apply {
                 val cell = { v: TextView -> addView(v.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
+                prevBig = label("‹ Previous") { chapter?.prev?.let(::switchTo) }
+                cell(prevBig)
                 cell(label("Back to series") {
                     chapter?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mgeko://manga/" + Uri.encode(it.mangaSlug)), this@ReaderActivity, MainActivity::class.java)) }
                     finish()
@@ -172,11 +237,17 @@ class ReaderActivity : ComponentActivity() {
             endComments = androidx.compose.ui.platform.ComposeView(context)
             addView(endComments)
         }
-        val bottom = LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xE6000000.toInt())
-            addView(slider)
+            background = round(0xF21A1A1E.toInt(), 22)
+            setPadding(dp(4), dp(4), dp(4), dp(6))
+            isClickable = true
+            addView(seek)
             addView(nav)
+        }
+        val bottom = FrameLayout(this).apply {
+            background = scrim(0x00000000, 0xCC000000.toInt())
+            addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(10), dp(28), dp(10), dp(10)) })
         }
         bars = FrameLayout(this).apply {
             addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
@@ -184,7 +255,7 @@ class ReaderActivity : ComponentActivity() {
         }
         ViewCompat.setOnApplyWindowInsetsListener(bars) { _, insets ->
             val b = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            top.setPadding(b.left, b.top, b.right, 0)
+            top.setPadding(b.left, b.top + dp(4), b.right, dp(28))
             bottom.setPadding(b.left, 0, b.right, b.bottom)
             insets
         }
@@ -391,7 +462,10 @@ class ReaderActivity : ComponentActivity() {
         }
         zoomLabel.text = "${Math.round((if (paged) s.pagedZoom else s.readerZoom) * 100)}%"
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        title.text = "${c.mangaTitle} · ${c.name}"
+        title.text = c.mangaTitle
+        subtitle.text = c.name
+        modeLabel.text = when (s.readerMode) { "paged-ltr" -> "Paged"; "paged-rtl" -> "Paged · RTL"; else -> "Vertical" }
+        prevBig.visibility = if (c.prev != null) View.VISIBLE else View.GONE
         prev.alpha = if (c.prev != null) 1f else 0.3f
         next.alpha = if (c.next != null) 1f else 0.3f
         nextBig.visibility = if (c.next != null) View.VISIBLE else View.GONE
@@ -422,11 +496,13 @@ class ReaderActivity : ComponentActivity() {
         }
     }
 
-    /** Goes to a page chosen on the slider. */
-    private fun jump(p: Int) {
+    /** Goes to a page chosen on the slider, or to the start or the end of the chapter. */
+    private fun jump(page: Int) {
+        // Past the last page is the end panel.
+        val p = page.coerceIn(0, (pages?.itemCount ?: 1) - 1)
         when (val v = content) {
             is ViewPager2 -> v.setCurrentItem(p, false)
-            is ZoomFrame -> ((v.getChildAt(0) as RecyclerView).layoutManager as LinearLayoutManager).scrollToPositionWithOffset(p, 0)
+            is ZoomFrame -> { v.list.stopScroll(); (v.list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(p, 0) }
             else -> {}
         }
     }
@@ -472,6 +548,11 @@ class ReaderActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val BACK = "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z"
+        private const val TO_TOP = "M8,11h3v10h2V11h3l-4,-4 -4,4zM4,3v2h16V3H4z"
+        private const val TO_END = "M16,13h-3V3h-2v10H8l4,4 4,-4zM4,19v2h16v-2H4z"
+        private const val MINUS = "M19,13H5v-2h14v2z"
+        private const val PLUS = "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"
         private const val EXTRA_CHAPTER = "chapter"
         private const val EXTRA_PAGE = "page"
         private const val EXTRA_COVER = "cover"

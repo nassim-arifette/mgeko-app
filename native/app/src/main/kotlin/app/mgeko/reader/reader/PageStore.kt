@@ -86,6 +86,11 @@ class PageStore(private val client: OkHttpClient, private val cacheDir: File, pr
         }
     }
 
+    /** Drops the cached file of a page that could not be shown. A downloaded chapter's file is kept. */
+    fun forget(chapterId: String, index: Int, url: String) {
+        if (!downloadedFile(chapterId, index).exists()) cacheFile(url).delete()
+    }
+
     /** Stops the downloads still running; call when the reader closes. */
     fun close() = scope.cancel()
 
@@ -94,7 +99,9 @@ class PageStore(private val client: OkHttpClient, private val cacheDir: File, pr
         target.parentFile?.mkdirs()
         val tmp = File(target.path + ".part")
         var last: IOException? = null
-        for (u in listOf(url, withFallbackHost(url)).distinct()) {
+        // Both hosts, twice: a mobile connection often drops one request and serves the next.
+        for ((n, u) in (listOf(url, withFallbackHost(url)).distinct().let { it + it }).withIndex()) {
+            if (n == 2) kotlinx.coroutines.delay(600)
             try {
                 client.newCall(Request.Builder().url(u).build()).await().use { r ->
                     if (!r.isSuccessful) throw IOException("HTTP ${r.code}")

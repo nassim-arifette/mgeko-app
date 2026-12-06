@@ -169,7 +169,9 @@ class ZoomFrame(context: Context, val list: RecyclerView, private val onTap: () 
         }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            onTap()
+            // Zoomed in, the pages never see the touch: the tap is passed on to the one under the finger.
+            val page = list.findChildViewUnder((e.x - list.translationX) / scale, (e.y - list.translationY) / scale)
+            if (page == null || page is FooterBox || !page.performClick()) onTap()
             return true
         }
 

@@ -45,6 +45,9 @@ class PageAdapter(
 
     inner class Holder(val root: FrameLayout, val image: SubsamplingScaleImageView, val progress: ProgressBar, val error: TextView) : RecyclerView.ViewHolder(root) {
         var job: Job? = null
+        /** Set while the page shows its error: a tap loads it again instead of reaching the reader. */
+        var retry: (() -> Unit)? = null
+        var reload: (() -> Unit)? = null
     }
 
     private val bound = HashSet<Holder>()
@@ -96,7 +99,6 @@ class PageAdapter(
                 isQuickScaleEnabled = false
             }
             setMinimumTileDpi(160)
-            setOnClickListener { onTap() }
         }
         val progress = ProgressBar(ctx)
         val error = TextView(ctx).apply {
@@ -109,9 +111,14 @@ class PageAdapter(
             addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(progress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
             addView(error, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-            setOnClickListener { onTap() }
         }
-        return Holder(root, image, progress, error)
+        // The image covers the whole page and takes the taps, so both it and the page answer them.
+        return Holder(root, image, progress, error).also { h ->
+            val click = View.OnClickListener { h.retry?.invoke() ?: onTap() }
+            image.setOnClickListener(click)
+            root.setOnClickListener(click)
+            error.setOnClickListener(click)
+        }
     }
 
     private fun size(h: Holder, position: Int, parentWidth: Int) {
@@ -145,7 +152,8 @@ class PageAdapter(
         h.job?.cancel()
         h.error.visibility = View.GONE
         h.progress.visibility = View.VISIBLE
-        h.root.setOnClickListener { onTap() }
+        h.retry = null
+        h.reload = null
         h.job = scope.launch {
             try {
                 val page = store.get(chapterId, position, pages[position])
@@ -158,7 +166,11 @@ class PageAdapter(
                         applyZoom(h)
                     }
 
-                    override fun onImageLoadError(e: Exception) = fail(h, position, width)
+                    override fun onImageLoadError(e: Exception) {
+                        // A file that cannot be decoded is downloaded again on the next try.
+                        store.forget(chapterId, position, pages[position])
+                        fail(h, position, width)
+                    }
                 })
                 h.image.setImage(ImageSource.uri(page.file.path).dimensions(page.width, page.height))
             } catch (e: CancellationException) {
@@ -174,13 +186,18 @@ class PageAdapter(
         h.progress.visibility = View.GONE
         h.error.text = "Page ${position + 1} could not be loaded.\nTap to retry."
         h.error.visibility = View.VISIBLE
-        h.root.setOnClickListener { load(h, position, width) }
+        h.image.recycle()
+        h.reload = { load(h, position, width) }
+        // One tap loads every page that failed on screen, not only the one under the finger.
+        h.retry = { for (o in bound.toList()) o.reload?.invoke() }
     }
 
     override fun onViewRecycled(h: Holder) {
         bound -= h
         h.job?.cancel()
         h.job = null
+        h.retry = null
+        h.reload = null
         h.image.recycle()
     }
 
