@@ -83,7 +83,8 @@ class ChapterCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         for ((k, v) in prefs.all) if (v is Float) seen[k] = v
         return try {
             val bookmarks = try {
-                app.site.remoteBookmarks()
+                // Also writes them to the library, which is then up to date the next time the app is opened.
+                app.repo.bookmarksIntoLibrary()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: IllegalStateException) {

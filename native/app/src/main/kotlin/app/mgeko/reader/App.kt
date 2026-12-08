@@ -17,6 +17,7 @@ import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
@@ -72,6 +73,37 @@ class App : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var shown = 0
+            private var readers = 0
+            private var syncLoop: kotlinx.coroutines.Job? = null
+
+            override fun onActivityStarted(a: android.app.Activity) {
+                if (a is app.mgeko.reader.reader.ReaderActivity) repo.gentle = ++readers > 0
+                if (++shown == 1) syncLoop = scope.launch {
+                    // While the app is on screen the library follows the account: at launch, then every few minutes.
+                    while (true) {
+                        if (System.currentTimeMillis() - libraryRefreshedAt > SYNC_EVERY) {
+                            libraryRefreshedAt = System.currentTimeMillis()
+                            repo.sync { where, e -> log.add(where, e) }
+                        }
+                        kotlinx.coroutines.delay(30_000)
+                    }
+                }
+            }
+
+            override fun onActivityStopped(a: android.app.Activity) {
+                if (a is app.mgeko.reader.reader.ReaderActivity) repo.gentle = --readers > 0
+                // The check under way goes on to its end; only the next ones wait for the app to come back.
+                if (--shown == 0) syncLoop?.cancel()
+            }
+
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityResumed(a: android.app.Activity) {}
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
     }
 
     /** Covers: decoded at the size they are shown, in a memory cache capped at 15% of the heap and a 100 MB disk cache. */
@@ -83,6 +115,7 @@ class App : Application(), SingletonImageLoader.Factory {
         .build()
 
     companion object {
+        const val SYNC_EVERY = 10 * 60_000L
         lateinit var instance: App
             private set
     }

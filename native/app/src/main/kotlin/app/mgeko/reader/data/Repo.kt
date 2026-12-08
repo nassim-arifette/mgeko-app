@@ -46,52 +46,80 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
      * were deleted on the site. The bookmark page names the latest chapter of each series, its age and whether the
      * account viewed it, so these series need no page of their own. Returns how many were new and the series covered.
      */
+    private class Synced(val added: Int, val covered: Set<String>, val remote: List<MangaCard>)
+
+    /** True while a chapter is being read: the sync then uses few connections and leaves the bandwidth to the pages. */
+    @Volatile var gentle = false
+
     private suspend fun syncBookmarks(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         onPage: (List<MangaCard>) -> Unit = {},
         prefetchedRatings: Map<String, Double> = emptyMap(),
         writtenRatings: MutableSet<String>? = null,
-    ): Pair<Int, Set<String>> {
-        val remote = site.remoteBookmarks(onProgress, onPage)
-        val have = db.library().all().associateBy { it.slug }
+    ): Synced {
+        val have = db.library().all().associateByTo(HashMap()) { it.slug }
+        val known = have.keys.toHashSet()
         val alreadyRead = db.read().all().mapTo(HashSet()) { it.slug to it.chapterId }
-        val now = System.currentTimeMillis()
-        val covered = HashSet<String>(remote.size)
-        val changed = ArrayList<LibraryEntry>()
-        val viewed = ArrayList<ReadChapter>()
-        for (m in remote) {
-            val old = have[m.slug]
-            var e = (old ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now)).copy(remote = true)
-            if (e.rating == null) {
-                prefetchedRatings[m.slug]?.let { r ->
-                    e = e.copy(rating = r)
-                    writtenRatings?.add(m.slug)
+        val covered = HashSet<String>()
+        var added = 0
+        // Each bookmark page is written as it arrives, so the library fills up while the others load.
+        suspend fun write(cards: List<MangaCard>) {
+            val now = System.currentTimeMillis()
+            val changed = ArrayList<LibraryEntry>()
+            val viewed = ArrayList<ReadChapter>()
+            for (m in cards) {
+                val old = have[m.slug]
+                if (old == null) added++
+                var e = (old ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now)).copy(remote = true)
+                if (e.rating == null) {
+                    prefetchedRatings[m.slug]?.let { r ->
+                        e = e.copy(rating = r)
+                        writtenRatings?.add(m.slug)
+                    }
+                }
+                if (m.latestId != null) {
+                    covered += m.slug
+                    if (m.latestId != e.latestId || e.latestAt == null) e = e.copy(
+                        latestChapter = m.latest ?: chapterLabel(m.latestId),
+                        latestId = m.latestId,
+                        latestAt = chapterTime("", m.updated.orEmpty(), now).takeIf { it > 0 } ?: e.latestAt,
+                        checkedAt = now,
+                    )
+                    if (m.latestViewed == true && alreadyRead.add(m.slug to m.latestId)) viewed += ReadChapter(m.slug, m.latestId)
+                }
+                // Unchanged rows are left alone: the library screen is not redrawn for nothing.
+                if (e != old) {
+                    changed += e
+                    have[m.slug] = e
                 }
             }
-            if (m.latestId != null) {
-                covered += m.slug
-                if (m.latestId != e.latestId || e.latestAt == null) e = e.copy(
-                    latestChapter = m.latest ?: chapterLabel(m.latestId),
-                    latestId = m.latestId,
-                    latestAt = chapterTime("", m.updated.orEmpty(), now).takeIf { it > 0 } ?: e.latestAt,
-                    checkedAt = now,
-                )
-                if (m.latestViewed == true && (m.slug to m.latestId) !in alreadyRead) viewed += ReadChapter(m.slug, m.latestId)
-            }
-            // Unchanged rows are left alone: the library screen is not redrawn for nothing.
-            if (e != old) changed += e
+            if (changed.isNotEmpty()) db.library().putAll(changed)
+            if (viewed.isNotEmpty()) db.read().add(viewed)
         }
-        if (changed.isNotEmpty()) db.library().putAll(changed)
-        if (viewed.isNotEmpty()) db.read().add(viewed)
+        val arrived = kotlinx.coroutines.channels.Channel<List<MangaCard>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val remote = kotlinx.coroutines.coroutineScope {
+            val writer = launch { for (cards in arrived) write(cards) }
+            try {
+                site.remoteBookmarks(onProgress, { onPage(it); arrived.trySend(it) }, if (gentle) 2 else 12)
+            } catch (e: Throwable) {
+                writer.cancel()
+                throw e
+            } finally {
+                arrived.close()
+            }
+        }
         // An empty answer is not trusted to mean "everything was removed".
         if (remote.isNotEmpty()) {
             val slugs = remote.mapTo(HashSet()) { it.slug }
-            for (e in have.values) if (e.remote == true && e.slug !in slugs) db.library().remove(e.slug)
+            for (slug in known) if (have[slug]?.remote == true && slug !in slugs) db.library().remove(slug)
         }
-        return remote.count { it.slug !in have } to covered
+        return Synced(added, covered, remote)
     }
 
-    suspend fun importBookmarks(): Int = syncBookmarks().first
+    /** The account's bookmark cards, after the library was brought in step with them. For the background check. */
+    suspend fun bookmarksIntoLibrary(): List<MangaCard> = syncBookmarks().remote
+
+    suspend fun importBookmarks(): Int = syncBookmarks().added
 
     /** What the library check is doing ("12 / 80"), null when idle. */
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -196,7 +224,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                             onPage = { cards -> for (m in cards) enqueueRating(m.slug) },
                             prefetchedRatings = fetchedRatings,
                             writtenRatings = writtenRatings,
-                        ).second
+                        ).covered
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         ratingQueue.close()
                         ratingJob.cancel()
@@ -247,7 +275,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
      */
     suspend fun refreshLibrary(skip: Set<String> = emptySet(), onProgress: (Int, Int) -> Unit = { _, _ -> }): Throwable? {
         val all = db.library().all().filter { it.slug !in skip }
-        val gate = kotlinx.coroutines.sync.Semaphore(6)
+        val gate = kotlinx.coroutines.sync.Semaphore(if (gentle) 2 else 6)
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         val errors = java.util.concurrent.atomic.AtomicInteger(0)
         var last: Throwable? = null

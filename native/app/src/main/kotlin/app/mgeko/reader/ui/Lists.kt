@@ -409,8 +409,8 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
             if (problem != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(problem) }
         }
     }
-    // Opening the tab checks for new chapters, unless that was done in the last few minutes.
-    LaunchedEffect(Unit) { if (System.currentTimeMillis() - app.libraryRefreshedAt > 5 * 60_000L) refresh() }
+    // Opening the tab checks for new chapters, unless that was done in the last minute.
+    LaunchedEffect(Unit) { if (System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
     PullToRefreshBox(pulled && refreshing, { pulled = true; refresh() }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {

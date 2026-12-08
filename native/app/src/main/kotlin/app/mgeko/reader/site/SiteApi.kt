@@ -176,6 +176,7 @@ class SiteApi(private val http: Http) {
     suspend fun remoteBookmarks(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         onPage: (List<MangaCard>) -> Unit = {},
+        parallel: Int = 12,
     ): List<MangaCard> {
         suspend fun page(n: Int): Pair<List<MangaCard>, Int> {
             val html = http.getText("/portal/bookmark/?page=$n", fresh = true, cacheable = false)
@@ -186,7 +187,7 @@ class SiteApi(private val http: Http) {
         onPage(first)
         onProgress(1, total)
         // The first page tells how many there are; the others run in parallel over HTTP/2.
-        val gate = kotlinx.coroutines.sync.Semaphore(12)
+        val gate = kotlinx.coroutines.sync.Semaphore(parallel)
         val done = java.util.concurrent.atomic.AtomicInteger(1)
         val rest = kotlinx.coroutines.coroutineScope {
             (2..total).map { n ->
