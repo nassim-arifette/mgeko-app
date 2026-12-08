@@ -84,8 +84,7 @@ class App : Application(), SingletonImageLoader.Factory {
                     // While the app is on screen the library follows the account: at launch, then every few minutes.
                     while (true) {
                         if (System.currentTimeMillis() - libraryRefreshedAt > SYNC_EVERY) {
-                            libraryRefreshedAt = System.currentTimeMillis()
-                            repo.sync { where, e -> log.add(where, e) }
+                            if (repo.sync { where, e -> log.add(where, e) } == null) libraryRefreshedAt = System.currentTimeMillis()
                         }
                         kotlinx.coroutines.delay(30_000)
                     }

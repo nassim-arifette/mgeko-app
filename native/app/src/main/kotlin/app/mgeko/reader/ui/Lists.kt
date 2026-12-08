@@ -250,6 +250,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
     var page by remember { mutableIntStateOf(0) }
     var pages by remember { mutableIntStateOf(1) }
     var state by remember { mutableStateOf<Load<Unit>>(Load.Busy) }
+    var attempt by remember { mutableIntStateOf(0) }
     var more by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
@@ -274,7 +275,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
         genres = listOfNotNull(genre)
         grid.scrollToItem(0)
     }
-    LaunchedEffect(query, sort, type, status, genres, excluded, minChapters, tags) {
+    LaunchedEffect(query, sort, type, status, genres, excluded, minChapters, tags, attempt) {
         if (query.isNotEmpty()) delay(350)
         state = Load.Busy
         state = try {
@@ -365,7 +366,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
             items(recent) { q -> AssistChip({ query = q }, { Text(q) }) }
             item { AssistChip({ scope.launch { app.prefs.clearRecentSearches() } }, { Text("Clear") }) }
         }
-        LoadBox(state, { query = query.trim() + " " }) {
+        LoadBox(state, { attempt++ }) {
             MangaGrid(state = grid) {
                 items(items, key = { it.slug }) { m -> MangaTile(m.title, m.cover, m.latest ?: m.rating?.let { "★ $it" }, m.badge) { open(m.slug) } }
                 if (items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No series found.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -401,10 +402,10 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
     val refreshing = progress != null
     var pulled by remember { mutableStateOf(false) }
     val refresh: () -> Unit = {
-        app.libraryRefreshedAt = System.currentTimeMillis()
         // On the app scope: leaving the tab does not stop the check half way.
         app.scope.launch {
             val problem = app.repo.sync { where, e -> app.log.add(where, e) }
+            if (problem == null) app.libraryRefreshedAt = System.currentTimeMillis()
             pulled = false
             if (problem != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(problem) }
         }

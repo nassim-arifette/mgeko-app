@@ -15,6 +15,7 @@ import app.mgeko.reader.site.MangaDetail
 import app.mgeko.reader.site.SiteJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -155,7 +156,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (dao.get(c.id) != null) dao.put(d.copy(state = Download.STATE_DONE, pageCount = c.pages.size, donePages = c.pages.size, bytes = bytes, error = null))
                 else app.downloads.folder(c.id).deleteRecursively()
             } catch (e: CancellationException) {
-                dao.requeueRunning()
+                withContext(NonCancellable) { dao.requeueRunning() }
                 throw e
             } catch (e: Exception) {
                 app.log.add("downloads", e)

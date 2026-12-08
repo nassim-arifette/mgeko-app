@@ -173,8 +173,14 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                 Column(Modifier.padding(vertical = 4.dp)) {
                     Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }
                     Item("Notifications", "Replies and votes on your comments", onClick = onNotifications)
-                    Item("Sync bookmarks", if (syncing != null) "Syncing…" else "Library follows your mgeko bookmarks", enabled = !busy && syncing == null) {
-                        run { "${app.repo.importBookmarks()} new series added from your bookmarks." }
+                    Item("Sync bookmarks", if (syncing != null) syncing!!.ifEmpty { "Syncing…" } else "Library follows your mgeko bookmarks", enabled = !busy && syncing == null) {
+                        run {
+                            val problem = app.repo.sync { where, e -> app.log.add(where, e) }
+                            if (problem == null) {
+                                app.libraryRefreshedAt = System.currentTimeMillis()
+                                "Library synced with your bookmarks."
+                            } else problem
+                        }
                     }
                     Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }
                 }

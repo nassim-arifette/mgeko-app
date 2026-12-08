@@ -243,6 +243,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                     }
                 }
                 if (problem == null) {
+                    if (prefs.user.value != null) flushPendingViewed(onError)
                     val failed = refreshLibrary(covered) { done, total -> syncing.value = "Checking new chapters · $done / $total" }
                     if (failed != null) {
                         onError("library.refresh", failed)
@@ -323,5 +324,44 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
             val (order, viewed) = site.viewedState(slug)[chapterId] ?: return
             if (!viewed) site.toggleViewed(order)
         }.onFailure { db.read().putPending(listOf(PendingViewed(slug, chapterId, true))) }
+    }
+
+    /** Sends read/unread markers that failed while offline once the account is reachable again. */
+    suspend fun flushPendingViewed(onError: (String, Throwable) -> Unit = { _, _ -> }) {
+        val grouped = db.read().pending().groupBy { it.slug }
+        if (grouped.isEmpty()) return
+        for ((slug, list) in grouped) {
+            val state = try {
+                site.viewedState(slug)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                onError("viewed.flush", e)
+                return
+            } catch (e: Exception) {
+                onError("viewed.flush", e)
+                continue
+            }
+            if (state.isEmpty()) continue
+            for (p in list) {
+                val cur = state[p.chapterId]
+                if (cur == null) {
+                    db.read().removePending(p.slug, p.chapterId)
+                    continue
+                }
+                val (order, viewed) = cur
+                try {
+                    if (viewed != p.read) site.toggleViewed(order)
+                    db.read().removePending(p.slug, p.chapterId)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: java.io.IOException) {
+                    onError("viewed.flush", e)
+                    return
+                } catch (e: Exception) {
+                    onError("viewed.flush", e)
+                }
+            }
+        }
     }
 }

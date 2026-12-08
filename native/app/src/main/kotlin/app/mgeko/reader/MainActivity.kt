@@ -97,7 +97,18 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = { update = null },
                         title = { Text("Update to v${r.version}?") },
                         text = { Text(r.notes.take(600)) },
-                        confirmButton = { TextButton({ update = null; app.scope.launch { runCatching { app.updater.install(r) } } }) { Text("Download and install") } },
+                        confirmButton = {
+                            TextButton({
+                                update = null
+                                android.widget.Toast.makeText(this@MainActivity, "Downloading v${r.version}…", android.widget.Toast.LENGTH_SHORT).show()
+                                app.scope.launch {
+                                    val err = runCatching { app.updater.install(r) }.exceptionOrNull()
+                                    if (err != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        android.widget.Toast.makeText(this@MainActivity, err.message ?: "Update failed.", android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }) { Text("Download and install") }
+                        },
                         dismissButton = { TextButton({ update = null }) { Text("Later") } },
                     )
                 }
