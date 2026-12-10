@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import app.mgeko.reader.SiteVerifyActivity
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -213,8 +214,13 @@ fun HomeScreen(
                 if (sections[feed] == null) item { Waiting() }
                 failed?.let { m ->
                     item {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val verify = androidx.activity.compose.rememberLauncherForActivityResult(
+                            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+                        ) { if (it.resultCode == android.app.Activity.RESULT_OK) { app.http.expire(); attempt++ } }
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(m, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            if (m.contains("(403)")) TextButton({ verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java)) }) { Text("Verify") }
                             TextButton({ attempt++ }) { Text("Retry") }
                         }
                     }

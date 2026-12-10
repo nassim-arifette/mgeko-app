@@ -31,6 +31,8 @@ class SiteLoginActivity : ComponentActivity() {
             fitsSystemWindows = true
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.userAgentString = app.userAgent
+            cookies.setAcceptThirdPartyCookies(this, true)
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.host != host

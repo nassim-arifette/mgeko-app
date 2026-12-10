@@ -29,6 +29,9 @@ class App : Application(), SingletonImageLoader.Factory {
     val prefs by lazy { Prefs(this, scope) }
     val cookies by lazy { PersistentCookieJar(File(filesDir, "cookies.json")) }
 
+    /** Shared between OkHttp and WebView so a Cloudflare clearance cookie stays valid across both. */
+    val userAgent: String by lazy { runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }.getOrDefault(USER_AGENT) }
+
     /** One client for pages, covers, reader images and downloads, so they share the connection pool. */
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -36,7 +39,7 @@ class App : Application(), SingletonImageLoader.Factory {
             .cookieJar(cookies)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build()) }
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", userAgent).build()) }
             .build()
     }
     val http by lazy { Http(client, cookies, db.httpCache()) }

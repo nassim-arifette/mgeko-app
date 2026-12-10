@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import app.mgeko.reader.SiteVerifyActivity
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,9 +49,24 @@ fun <T> LoadBox(state: Load<T>, onRetry: () -> Unit, modifier: Modifier = Modifi
     when (state) {
         is Load.Ok -> content(state.value)
         Load.Busy -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        is Load.Failed -> Column(modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text(state.message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) { Text("Retry") }
+        is Load.Failed -> {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val verify = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            ) { if (it.resultCode == android.app.Activity.RESULT_OK) onRetry() }
+            val blocked = state.message.contains("(403)")
+            Column(modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Text(state.message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (blocked) {
+                    Button(
+                        onClick = { verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java)) },
+                        modifier = Modifier.padding(top = 16.dp),
+                    ) { Text("Verify on mgeko.cc") }
+                    androidx.compose.material3.OutlinedButton(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) { Text("Retry") }
+                } else {
+                    Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) { Text("Retry") }
+                }
+            }
         }
     }
 }

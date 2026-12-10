@@ -125,7 +125,10 @@ suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
  */
 class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private val cache: HttpCacheDao) {
     private val siteUrl = SITE.toHttpUrl()
-    private val anonClient = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+    private val anonClient = client.newBuilder().cookieJar(object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
+        override fun loadForRequest(url: HttpUrl) = this@Http.cookies.loadForRequest(url).filter { it.name == "cf_clearance" }
+    }).build()
     private val stale = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var expiredBefore = 0L
 

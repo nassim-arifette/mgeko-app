@@ -1,5 +1,6 @@
 package app.mgeko.reader.reader
 
+import app.mgeko.reader.SiteVerifyActivity
 import app.mgeko.reader.ui.CommentsScreen
 import app.mgeko.reader.ui.MgekoTheme
 import android.content.Context
@@ -62,6 +63,11 @@ class ReaderActivity : ComponentActivity() {
     private var chapter: ChapterData? = null
     private var position = 0
     private var loading: Job? = null
+    private var pendingRetry: (() -> Unit)? = null
+    @android.annotation.SuppressLint("InvalidFragmentVersionForActivityResult")
+    private val verifyLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) pendingRetry?.invoke()
+    }
     private var cover = ""
     private var finished: String? = null
     private lateinit var endPanel: LinearLayout
@@ -386,7 +392,19 @@ class ReaderActivity : ComponentActivity() {
 
     private fun message(text: String?, retry: (() -> Unit)? = null) {
         content?.let(root::removeView)
-        content = if (text == null) ProgressBar(this) else label(if (retry != null) "$text\n\nTap to retry." else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
+        content = when {
+            text == null -> ProgressBar(this)
+            retry != null && text.contains("(403)") -> LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                addView(label("$text\n\nTap to retry.") { retry() }.apply { gravity = Gravity.CENTER })
+                addView(pill("Verify on mgeko.cc") {
+                    pendingRetry = retry
+                    verifyLauncher.launch(Intent(this@ReaderActivity, SiteVerifyActivity::class.java))
+                }.apply { background = round(0xFFFF4D8D.toInt(), 20) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+            }
+            else -> label(if (retry != null) "$text\n\nTap to retry." else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
+        }
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
 
