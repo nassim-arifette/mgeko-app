@@ -63,6 +63,15 @@ class App : Application(), SingletonImageLoader.Factory {
     /** When the library was last checked for new chapters, so opening its tab again shortly after does not repeat it. */
     @Volatile var libraryRefreshedAt = 0L
 
+    /** Called after Cloudflare verification succeeds: unblocks sync and refreshes the library right away. */
+    fun onVerified() {
+        repo.blocked.value = false
+        http.expire()
+        scope.launch {
+            if (repo.sync { where, e -> log.add(where, e) } == null) libraryRefreshedAt = System.currentTimeMillis()
+        }
+    }
+
     fun setProfile(p: app.mgeko.reader.site.Profile?) {
         profile.value = p
         runCatching { if (p == null) profileFile.delete() else profileFile.writeText(listOf(p.email, p.commentName.orEmpty(), p.avatar).joinToString("\n")) }
@@ -85,9 +94,12 @@ class App : Application(), SingletonImageLoader.Factory {
                 if (a is app.mgeko.reader.reader.ReaderActivity) repo.gentle = ++readers > 0
                 if (++shown == 1) syncLoop = scope.launch {
                     // While the app is on screen the library follows the account: at launch, then every few minutes.
+                    var nextTry = 0L
                     while (true) {
-                        if (System.currentTimeMillis() - libraryRefreshedAt > SYNC_EVERY) {
+                        val now = System.currentTimeMillis()
+                        if (!repo.blocked.value && now >= nextTry && now - libraryRefreshedAt > SYNC_EVERY) {
                             if (repo.sync { where, e -> log.add(where, e) } == null) libraryRefreshedAt = System.currentTimeMillis()
+                            else nextTry = System.currentTimeMillis() + 120_000L
                         }
                         kotlinx.coroutines.delay(30_000)
                     }

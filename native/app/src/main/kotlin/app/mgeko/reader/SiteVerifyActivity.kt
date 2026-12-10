@@ -47,6 +47,7 @@ class SiteVerifyActivity : ComponentActivity() {
             if (now != before || (loaded && !challenge)) {
                 done = true
                 app.cookies.importHeader(SITE.toHttpUrl(), header)
+                app.onVerified()
                 setResult(RESULT_OK)
                 finish()
             }

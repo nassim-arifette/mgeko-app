@@ -405,7 +405,11 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
         )
     }
     val progress by app.repo.syncing.collectAsState()
+    val blocked by app.repo.blocked.collectAsState()
     val refreshing = progress != null
+    val verify = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { }
     var pulled by remember { mutableStateOf(false) }
     val refresh: () -> Unit = {
         // On the app scope: leaving the tab does not stop the check half way.
@@ -417,7 +421,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
         }
     }
     // Opening the tab checks for new chapters, unless that was done in the last minute.
-    LaunchedEffect(Unit) { if (System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
+    LaunchedEffect(Unit) { if (!app.repo.blocked.value && System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
     PullToRefreshBox(pulled && refreshing, { pulled = true; refresh() }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -437,6 +441,13 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                     }
                 }) { Text(if (importing) "Importing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks") }
                 imported?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            if (blocked && !refreshing) Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Cloudflare verification needed to sync", Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton({ verify.launch(android.content.Intent(context, SiteVerifyActivity::class.java)) }) { Text("Verify") }
             }
             if (refreshing && entries.isNotEmpty()) Text(if (progress.isNullOrEmpty()) "Syncing bookmarks…" else progress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, bottom = 4.dp))
             if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

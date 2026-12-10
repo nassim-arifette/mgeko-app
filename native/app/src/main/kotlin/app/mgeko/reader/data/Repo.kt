@@ -123,6 +123,8 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
 
     /** What the library check is doing ("12 / 80"), null when idle. */
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** True when the last sync hit a Cloudflare 403; cleared when verification succeeds or a sync passes. */
+    val blocked = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val syncLock = kotlinx.coroutines.sync.Mutex()
 
     /**
@@ -231,12 +233,17 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                         throw e
                     } catch (e: Exception) {
                         onError("bookmarks.import", e)
-                        // No network: the series pages would fail the same way, one by one.
+                        // No network or Cloudflare 403: the series pages would fail the same way, one by one.
                         if (e is java.io.IOException) {
                             stopRatings.set(true)
                             ratingQueue.close()
                             ratingJob.cancel()
-                            problem = "Offline: library not refreshed"
+                            if (e is app.mgeko.reader.site.HttpError && e.status == 403) {
+                                blocked.value = true
+                                problem = "Verification needed on mgeko.cc (403)"
+                            } else {
+                                problem = "Offline: library not refreshed"
+                            }
                         } else {
                             problem = "Account sync failed"
                         }
@@ -247,10 +254,16 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                     val failed = refreshLibrary(covered) { done, total -> syncing.value = "Checking new chapters · $done / $total" }
                     if (failed != null) {
                         onError("library.refresh", failed)
-                        problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
+                        if (failed is app.mgeko.reader.site.HttpError && failed.status == 403) {
+                            blocked.value = true
+                            problem = "Verification needed on mgeko.cc (403)"
+                        } else {
+                            problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
+                        }
                     }
                 }
                 if (problem == null) {
+                    blocked.value = false
                     dbReady.set(true)
                     for (slug in db.library().unrated()) enqueueRating(slug)
                     showRatingProgress.set(true)

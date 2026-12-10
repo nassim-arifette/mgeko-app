@@ -1,5 +1,6 @@
 package app.mgeko.reader.ui
 
+import app.mgeko.reader.SiteVerifyActivity
 import app.mgeko.reader.data.Downloads
 import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
@@ -272,7 +273,16 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         }
         if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
+        val blocked by app.repo.blocked.collectAsState()
+        val verifySite = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            if (r.resultCode == Activity.RESULT_OK) note = "Verified. Syncing library…"
+        }
         Panel("App") {
+            Item(
+                "Verify on mgeko.cc",
+                if (blocked) "Cloudflare check needed to sync" else "Open mgeko.cc if requests fail with 403",
+                enabled = !busy,
+            ) { verifySite.launch(Intent(app, SiteVerifyActivity::class.java)) }
         Choice("Theme", listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> set { it.copy(theme = v) } }
         Toggle("Hide mature series", s.safeMode) { v -> set { it.copy(safeMode = v) } }
 
