@@ -2,6 +2,8 @@ package app.mgeko.reader.data
 
 import kotlinx.coroutines.launch
 import app.mgeko.reader.site.MangaCard
+import app.mgeko.reader.site.HttpError
+import app.mgeko.reader.site.SiteRestriction
 import app.mgeko.reader.site.MangaDetail
 import app.mgeko.reader.site.SiteApi
 import app.mgeko.reader.site.chapterLabel
@@ -123,17 +125,14 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
 
     /** What the library check is doing ("12 / 80"), null when idle. */
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-    /** True when the last sync hit a Cloudflare 403; cleared when verification succeeds or a sync passes. */
-    val blocked = kotlinx.coroutines.flow.MutableStateFlow(false)
-    private val syncLock = kotlinx.coroutines.sync.Mutex()
+    /** Kept until a native sync succeeds, including across trips to the browser. */
+    val blocked = kotlinx.coroutines.flow.MutableStateFlow<SiteRestriction?>(null)
 
     /**
      * Account bookmarks, new chapters, and missing ratings. Ratings for unrated series are pipelined while bookmark
-     * pages arrive (64-way cookieless streaming workers) so cold imports overlap both phases. Only one sync runs at a
-     * time; a second call returns at once. Returns a short message when something went wrong, null otherwise.
+     * pages arrive. Called through LibrarySync. Returns a short message when something went wrong, null otherwise.
      */
     suspend fun sync(onError: (String, Throwable) -> Unit): String? {
-        if (!syncLock.tryLock()) return null
         try {
             syncing.value = ""
             var problem: String? = null
@@ -149,6 +148,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
             val dbReady = java.util.concurrent.atomic.AtomicBoolean(false)
             val showRatingProgress = java.util.concurrent.atomic.AtomicBoolean(false)
             val stopRatings = java.util.concurrent.atomic.AtomicBoolean(false)
+            val ratingDenial = java.util.concurrent.atomic.AtomicReference<HttpError?>(null)
             val pending = ArrayList<Pair<String, Double>>(100)
             var flushedOnce = false
             val lock = Any()
@@ -186,8 +186,11 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                                             }
                                         } catch (x: kotlinx.coroutines.CancellationException) {
                                             throw x
-                                        } catch (x: app.mgeko.reader.site.HttpError) {
-                                            if (x.status == 404) {
+                                        } catch (x: HttpError) {
+                                            if (x.restriction != null) {
+                                                ratingDenial.compareAndSet(null, x)
+                                                stopRatings.set(true)
+                                            } else if (x.status == 404) {
                                                 fetchedRatings[slug] = 0.0
                                                 if (dbReady.get()) {
                                                     synchronized(lock) { pending += slug to 0.0 }
@@ -238,11 +241,12 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                             stopRatings.set(true)
                             ratingQueue.close()
                             ratingJob.cancel()
-                            if (e is app.mgeko.reader.site.HttpError && e.status == 403) {
-                                blocked.value = true
-                                problem = "Verification needed on mgeko.cc (403)"
+                            val restriction = (e as? HttpError)?.restriction
+                            if (restriction != null) {
+                                blocked.value = restriction
+                                problem = restriction.syncMessage
                             } else {
-                                problem = "Offline: library not refreshed"
+                                problem = if (e is HttpError) e.message else "Offline: library not refreshed"
                             }
                         } else {
                             problem = "Account sync failed"
@@ -254,16 +258,20 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                     val failed = refreshLibrary(covered) { done, total -> syncing.value = "Checking new chapters · $done / $total" }
                     if (failed != null) {
                         onError("library.refresh", failed)
-                        if (failed is app.mgeko.reader.site.HttpError && failed.status == 403) {
-                            blocked.value = true
-                            problem = "Verification needed on mgeko.cc (403)"
+                        val restriction = (failed as? HttpError)?.restriction
+                        if (restriction != null) {
+                            blocked.value = restriction
+                            problem = restriction.syncMessage
                         } else {
-                            problem = if (failed is java.io.IOException) "Offline: library not refreshed" else "Some series could not be checked"
+                            problem = when (failed) {
+                                is HttpError -> failed.message
+                                is java.io.IOException -> "Offline: library not refreshed"
+                                else -> "Some series could not be checked"
+                            }
                         }
                     }
                 }
                 if (problem == null) {
-                    blocked.value = false
                     dbReady.set(true)
                     for (slug in db.library().unrated()) enqueueRating(slug)
                     showRatingProgress.set(true)
@@ -276,10 +284,17 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                 ratingQueue.close()
                 ratingJob.join()
             }
+            if (problem == null) {
+                val error = ratingDenial.get()
+                blocked.value = error?.restriction
+                if (error != null) {
+                    onError("ratings", error)
+                    problem = error.restriction?.syncMessage
+                }
+            }
             return problem
         } finally {
             syncing.value = null
-            syncLock.unlock()
         }
     }
 

@@ -2,11 +2,11 @@ package app.mgeko.reader
 
 import android.app.Application
 import app.mgeko.reader.data.Db
+import app.mgeko.reader.data.LibrarySync
 import app.mgeko.reader.data.Prefs
 import app.mgeko.reader.site.Http
 import app.mgeko.reader.site.PersistentCookieJar
 import app.mgeko.reader.site.SiteApi
-import app.mgeko.reader.site.USER_AGENT
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -29,9 +29,6 @@ class App : Application(), SingletonImageLoader.Factory {
     val prefs by lazy { Prefs(this, scope) }
     val cookies by lazy { PersistentCookieJar(File(filesDir, "cookies.json")) }
 
-    /** Shared between OkHttp and WebView so a Cloudflare clearance cookie stays valid across both. */
-    val userAgent: String by lazy { runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }.getOrDefault(USER_AGENT) }
-
     /** One client for pages, covers, reader images and downloads, so they share the connection pool. */
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -39,7 +36,7 @@ class App : Application(), SingletonImageLoader.Factory {
             .cookieJar(cookies)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", userAgent).build()) }
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", "MgekoReader/${BuildConfig.VERSION_NAME} (Android)").build()) }
             .build()
     }
     val http by lazy { Http(client, cookies, db.httpCache()) }
@@ -63,15 +60,6 @@ class App : Application(), SingletonImageLoader.Factory {
     /** When the library was last checked for new chapters, so opening its tab again shortly after does not repeat it. */
     @Volatile var libraryRefreshedAt = 0L
 
-    /** Called after Cloudflare verification succeeds: unblocks sync and refreshes the library right away. */
-    fun onVerified() {
-        repo.blocked.value = false
-        http.expire()
-        scope.launch {
-            if (repo.sync { where, e -> log.add(where, e) } == null) libraryRefreshedAt = System.currentTimeMillis()
-        }
-    }
-
     fun setProfile(p: app.mgeko.reader.site.Profile?) {
         profile.value = p
         runCatching { if (p == null) profileFile.delete() else profileFile.writeText(listOf(p.email, p.commentName.orEmpty(), p.avatar).joinToString("\n")) }
@@ -81,6 +69,17 @@ class App : Application(), SingletonImageLoader.Factory {
     val trackerSync by lazy { app.mgeko.reader.data.TrackerSync(db, site, client, java.io.File(filesDir, "tracker-sync.json")) }
     val trackers by lazy { app.mgeko.reader.data.Trackers(db, site, client, java.io.File(filesDir, "tracker-links.json")) }
     val repo by lazy { app.mgeko.reader.data.Repo(db, site, prefs) }
+    private val librarySync = LibrarySync(scope) {
+        repo.sync { where, e -> log.add(where, e) }.also { problem ->
+            if (problem == null) libraryRefreshedAt = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun syncLibrary(): String? = librarySync.run()
+
+    fun retryPausedLibrary() {
+        if (repo.blocked.value != null) scope.launch { syncLibrary() }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -97,9 +96,8 @@ class App : Application(), SingletonImageLoader.Factory {
                     var nextTry = 0L
                     while (true) {
                         val now = System.currentTimeMillis()
-                        if (!repo.blocked.value && now >= nextTry && now - libraryRefreshedAt > SYNC_EVERY) {
-                            if (repo.sync { where, e -> log.add(where, e) } == null) libraryRefreshedAt = System.currentTimeMillis()
-                            else nextTry = System.currentTimeMillis() + 120_000L
+                        if (repo.blocked.value == null && now >= nextTry && now - libraryRefreshedAt > SYNC_EVERY) {
+                            if (syncLibrary() != null) nextTry = System.currentTimeMillis() + 120_000L
                         }
                         kotlinx.coroutines.delay(30_000)
                     }

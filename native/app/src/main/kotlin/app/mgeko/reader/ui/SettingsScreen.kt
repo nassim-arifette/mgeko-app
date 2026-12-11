@@ -1,6 +1,6 @@
 package app.mgeko.reader.ui
 
-import app.mgeko.reader.SiteVerifyActivity
+import app.mgeko.reader.rememberOpenSite
 import app.mgeko.reader.data.Downloads
 import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
@@ -130,6 +130,9 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         }
     }
     val backup = remember { Backup(app.db, app.prefs) }
+    fun syncBookmarks() = run {
+        app.syncLibrary() ?: "Library synced with your bookmarks."
+    }
     val listSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { uri ->
         if (uri != null) run {
             withContext(Dispatchers.IO) { app.contentResolver.openOutputStream(uri)!!.use { it.write(app.trackers.lastXml.toByteArray()) } }
@@ -174,15 +177,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                 Column(Modifier.padding(vertical = 4.dp)) {
                     Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }
                     Item("Notifications", "Replies and votes on your comments", onClick = onNotifications)
-                    Item("Sync bookmarks", if (syncing != null) syncing!!.ifEmpty { "Syncing…" } else "Library follows your mgeko bookmarks", enabled = !busy && syncing == null) {
-                        run {
-                            val problem = app.repo.sync { where, e -> app.log.add(where, e) }
-                            if (problem == null) {
-                                app.libraryRefreshedAt = System.currentTimeMillis()
-                                "Library synced with your bookmarks."
-                            } else problem
-                        }
-                    }
+                    Item("Sync bookmarks", if (syncing != null) syncing!!.ifEmpty { "Syncing…" } else "Library follows your mgeko bookmarks", enabled = !busy && syncing == null, onClick = ::syncBookmarks)
                     Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }
                 }
             }
@@ -274,15 +269,13 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
         val blocked by app.repo.blocked.collectAsState()
-        val verifySite = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-            if (r.resultCode == Activity.RESULT_OK) note = "Verified. Syncing library…"
-        }
+        val openSite = rememberOpenSite(returnRetriesLibrary = true) { if (user != null) syncBookmarks() }
         Panel("App") {
             Item(
-                "Verify on mgeko.cc",
-                if (blocked) "Cloudflare check needed to sync" else "Open mgeko.cc if requests fail with 403",
+                "Open mgeko.cc in browser",
+                blocked?.syncMessage ?: if (user != null) "Return to retry bookmark sync" else "Visit the site",
                 enabled = !busy,
-            ) { verifySite.launch(Intent(app, SiteVerifyActivity::class.java)) }
+            ) { openSite(if (user != null) "/portal/bookmark/" else "/") }
         Choice("Theme", listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> set { it.copy(theme = v) } }
         Toggle("Hide mature series", s.safeMode) { v -> set { it.copy(safeMode = v) } }
 

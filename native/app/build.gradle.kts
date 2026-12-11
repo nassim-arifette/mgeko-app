@@ -7,7 +7,7 @@ plugins {
 }
 
 // MAJOR.MINOR.PATCH -> versionCode MAJOR*10000 + MINOR*100 + PATCH, the scheme the updater relies on.
-val appVersion = "3.2.18"
+val appVersion = "3.2.19"
 val (major, minor, patch) = appVersion.split(".").map { it.toInt() }
 
 val keystoreFile: String? = System.getenv("MGEKO_KEYSTORE_FILE")

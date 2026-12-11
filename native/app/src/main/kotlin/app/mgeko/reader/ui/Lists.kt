@@ -1,6 +1,7 @@
 package app.mgeko.reader.ui
 
-import app.mgeko.reader.SiteVerifyActivity
+import app.mgeko.reader.rememberOpenSite
+import app.mgeko.reader.site.SiteRestriction
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -90,7 +91,7 @@ fun HomeScreen(
     var sections by remember {
         mutableStateOf(runCatching { SiteJson.decodeFromString(cards, snapshot.readText()) }.getOrDefault(emptyMap()))
     }
-    var failed by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf<Load.Failed?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     var period by rememberSaveable { mutableStateOf("1d") }
@@ -106,7 +107,7 @@ fun HomeScreen(
                     throw e
                 } catch (e: Exception) {
                     if (sections[id] == null) sections = sections + (id to emptyList())
-                    if (id == "latest") failed = message(e)
+                    if (id == "latest") failed = Load.Failed(e)
                 }
             }
             section("popular") { app.site.mostViewed(period).take(15) }
@@ -214,13 +215,12 @@ fun HomeScreen(
                 if (sections[feed] == null) item { Waiting() }
                 failed?.let { m ->
                     item {
-                        val ctx = androidx.compose.ui.platform.LocalContext.current
-                        val verify = androidx.activity.compose.rememberLauncherForActivityResult(
-                            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
-                        ) { if (it.resultCode == android.app.Activity.RESULT_OK) { app.http.expire(); attempt++ } }
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(m, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                            if (m.contains("(403)")) TextButton({ verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java)) }) { Text("Verify") }
+                            Text(m.message, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            if (m.challenge) {
+                                val open = rememberOpenSite { app.http.expire(); attempt++ }
+                                TextButton({ open("/") }) { Text("Open in browser") }
+                            }
                             TextButton({ attempt++ }) { Text("Retry") }
                         }
                     }
@@ -292,7 +292,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
             total = r.total
             Load.Ok(Unit)
         } catch (e: Exception) {
-            Load.Failed(message(e))
+            Load.Failed(e)
         }
     }
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 9 } }
@@ -372,7 +372,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
             items(recent) { q -> AssistChip({ query = q }, { Text(q) }) }
             item { AssistChip({ scope.launch { app.prefs.clearRecentSearches() } }, { Text("Clear") }) }
         }
-        LoadBox(state, { attempt++ }) {
+        LoadBox(state, { attempt++ }, sitePath = "/browse-comics/") {
             MangaGrid(state = grid) {
                 items(items, key = { it.slug }) { m -> MangaTile(m.title, m.cover, m.latest ?: m.rating?.let { "★ $it" }, m.badge) { open(m.slug) } }
                 if (items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No series found.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -384,12 +384,9 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
 @Composable
 fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = {}) {
     val user by app.prefs.user.collectAsState()
-    var importing by remember { mutableStateOf(false) }
-    var imported by remember { mutableStateOf<String?>(null) }
     val entries by app.db.library().watch().collectAsState(emptyList())
     val read by app.db.read().watchLatestRead().collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val toast = { text: String -> android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show() }
     val readIds = remember(read) { read.toHashSet() }
@@ -407,21 +404,18 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
     val progress by app.repo.syncing.collectAsState()
     val blocked by app.repo.blocked.collectAsState()
     val refreshing = progress != null
-    val verify = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
-    ) { }
     var pulled by remember { mutableStateOf(false) }
     val refresh: () -> Unit = {
         // On the app scope: leaving the tab does not stop the check half way.
         app.scope.launch {
-            val problem = app.repo.sync { where, e -> app.log.add(where, e) }
-            if (problem == null) app.libraryRefreshedAt = System.currentTimeMillis()
+            val problem = app.syncLibrary()
             pulled = false
             if (problem != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(problem) }
         }
     }
     // Opening the tab checks for new chapters, unless that was done in the last minute.
-    LaunchedEffect(Unit) { if (!app.repo.blocked.value && System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
+    LaunchedEffect(Unit) { if (app.repo.blocked.value == null && System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
+    val openSite = rememberOpenSite(returnRetriesLibrary = true, onReturn = refresh)
     PullToRefreshBox(pulled && refreshing, { pulled = true; refresh() }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -432,22 +426,22 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                 if (refreshing) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                 else IconButton(refresh) { Icon(Icons.Outlined.Refresh, "Check for new chapters") }
             }
-            if (entries.isEmpty()) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !importing, onClick = {
-                    if (user == null) onSettings() else scope.launch {
-                        importing = true
-                        imported = runCatching { "${app.repo.importBookmarks()} new series added" }.getOrElse { app.log.add("bookmarks.import", it); message(it) }
-                        importing = false
-                    }
-                }) { Text(if (importing) "Importing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks") }
-                imported?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (entries.isEmpty() && blocked == null) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = !refreshing, onClick = { if (user == null) onSettings() else refresh() }) {
+                    Text(if (refreshing) "Syncing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks")
+                }
             }
-            if (blocked && !refreshing) Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Cloudflare verification needed to sync", Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton({ verify.launch(android.content.Intent(context, SiteVerifyActivity::class.java)) }) { Text("Verify") }
+            val restriction = blocked
+            if (restriction != null && !refreshing) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(restriction.syncMessage, Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (restriction == SiteRestriction.BROWSER_CHECK) {
+                        TextButton({ openSite("/portal/bookmark/") }) { Text("Open in browser") }
+                    }
+                }
             }
             if (refreshing && entries.isNotEmpty()) Text(if (progress.isNullOrEmpty()) "Syncing bookmarks…" else progress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, bottom = 4.dp))
             if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

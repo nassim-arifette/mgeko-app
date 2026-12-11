@@ -101,7 +101,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         state = try {
             Load.Ok(app.site.manga(slug, fresh = attempt > 0).also { app.repo.seen(it) })
         } catch (e: Exception) {
-            if (state is Load.Ok) state else Load.Failed(errorText(e, "Could not load the series."))
+            if (state is Load.Ok) state else Load.Failed(e, "Could not load the series.")
         }
         refreshing = false
     }
@@ -130,7 +130,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         },
         confirmButton = { TextButton({ rating = false }) { Text("Cancel") } },
     )
-    LoadBox(state, { state = Load.Busy; attempt++ }) { d ->
+    LoadBox(state, { state = Load.Busy; attempt++ }, sitePath = "/manga/${android.net.Uri.encode(slug)}/") { d ->
         val readIds = remember(read) { read.toHashSet() }
         val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
         var tab by rememberSaveable { mutableIntStateOf(0) }

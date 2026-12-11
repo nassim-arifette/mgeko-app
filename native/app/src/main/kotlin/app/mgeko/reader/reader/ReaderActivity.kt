@@ -1,6 +1,7 @@
 package app.mgeko.reader.reader
 
-import app.mgeko.reader.SiteVerifyActivity
+import app.mgeko.reader.openSite
+import app.mgeko.reader.site.HttpError
 import app.mgeko.reader.ui.CommentsScreen
 import app.mgeko.reader.ui.MgekoTheme
 import android.content.Context
@@ -65,8 +66,11 @@ class ReaderActivity : ComponentActivity() {
     private var loading: Job? = null
     private var pendingRetry: (() -> Unit)? = null
     @android.annotation.SuppressLint("InvalidFragmentVersionForActivityResult")
-    private val verifyLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == RESULT_OK) pendingRetry?.invoke()
+    private val browserLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        app.retryPausedLibrary()
+        val retry = pendingRetry
+        pendingRetry = null
+        retry?.invoke()
     }
     private var cover = ""
     private var finished: String? = null
@@ -100,7 +104,7 @@ class ReaderActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("chapter", chapter?.id ?: intent.getStringExtra(EXTRA_CHAPTER))
+        outState.putString("chapter", requestedChapter)
         outState.putInt("page", position)
     }
 
@@ -390,17 +394,17 @@ class ReaderActivity : ComponentActivity() {
             .show()
     }
 
-    private fun message(text: String?, retry: (() -> Unit)? = null) {
+    private fun message(text: String?, sitePath: String? = null, retry: (() -> Unit)? = null) {
         content?.let(root::removeView)
         content = when {
             text == null -> ProgressBar(this)
-            retry != null && text.contains("(403)") -> LinearLayout(this).apply {
+            retry != null && sitePath != null -> LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 addView(label("$text\n\nTap to retry.") { retry() }.apply { gravity = Gravity.CENTER })
-                addView(pill("Verify on mgeko.cc") {
+                addView(pill("Open in browser") {
                     pendingRetry = retry
-                    verifyLauncher.launch(Intent(this@ReaderActivity, SiteVerifyActivity::class.java))
+                    browserLauncher.openSite(this@ReaderActivity, sitePath)
                 }.apply { background = round(0xFFFF4D8D.toInt(), 20) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
             }
             else -> label(if (retry != null) "$text\n\nTap to retry." else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
@@ -408,7 +412,10 @@ class ReaderActivity : ComponentActivity() {
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
 
+    private var requestedChapter: String? = null
+
     private fun open(id: String) {
+        requestedChapter = id
         loading?.cancel()
         message(null)
         loading = lifecycleScope.launch {
@@ -420,8 +427,11 @@ class ReaderActivity : ComponentActivity() {
                 if (c.pages.isEmpty()) return@launch message("This chapter has no pages.")
                 chapter = c
                 show(c)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                message(e.message ?: "Could not load the chapter.") { open(id) }
+                val path = if (e is HttpError && e.challenge) "/reader/en/${android.net.Uri.encode(id)}/" else null
+                message(e.message ?: "Could not load the chapter.", path) { open(id) }
             }
         }
     }

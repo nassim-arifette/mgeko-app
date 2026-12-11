@@ -20,6 +20,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.mgeko.reader.App
+import app.mgeko.reader.site.HttpError
 import app.mgeko.reader.BuildConfig
 import app.mgeko.reader.MainActivity
 import app.mgeko.reader.R
@@ -104,7 +105,8 @@ class ChapterCheckWorker(context: Context, params: WorkerParameters) : Coroutine
             throw e
         } catch (e: Exception) {
             app.log.add("chapters.check", e)
-            Result.retry()
+            // A denied request waits for the next scheduled check instead of retrying the same denial.
+            if (e is HttpError && e.restriction != null) Result.success() else Result.retry()
         }
     }
 

@@ -1,5 +1,7 @@
 package app.mgeko.reader.ui
 
+import app.mgeko.reader.rememberOpenSite
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -91,6 +93,9 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
     val user by app.prefs.user.collectAsState()
     val scope = rememberCoroutineScope()
 
+    val retryComments: () -> Unit = { state = Load.Busy; attempt++ }
+    val openSite = rememberOpenSite(onReturn = retryComments)
+    val sitePath = if (composerFirst) "/reader/en/${android.net.Uri.encode(location)}/" else "/"
     fun act(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -113,7 +118,7 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
             lastPage = r.lastPage
             Load.Ok(Unit)
         } catch (e: Exception) {
-            Load.Failed(errorText(e, "Could not load the comments."))
+            Load.Failed(e, "Could not load the comments.")
         }
     }
 
@@ -189,7 +194,8 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
                 Load.Busy -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
                 is Load.Failed -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(now.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton({ state = Load.Busy; attempt++ }) { Text("Retry") }
+                    if (now.challenge) TextButton({ openSite(sitePath) }) { Text("Open in browser") }
+                    TextButton(retryComments) { Text("Retry") }
                 }
                 is Load.Ok -> {
                     if (items.isEmpty()) Text("No comments yet.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -202,7 +208,7 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
         if (header == null) sorts()
         if (composerFirst) composer()
         // Under a header the list is always there, so the header stays while the comments load or fail.
-        LoadBox(if (header == null) state else Load.Ok(Unit), { state = Load.Busy; attempt++ }, Modifier.weight(1f)) {
+        LoadBox(if (header == null) state else Load.Ok(Unit), retryComments, Modifier.weight(1f), sitePath) {
             LazyColumn(Modifier.weight(1f)) {
                 if (header != null) {
                     header()
@@ -212,7 +218,8 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
                     if (now is Load.Failed) item {
                         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(now.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            TextButton({ state = Load.Busy; attempt++ }) { Text("Retry") }
+                            if (now.challenge) TextButton({ openSite(sitePath) }) { Text("Open in browser") }
+                            TextButton(retryComments) { Text("Retry") }
                         }
                     }
                     if (now !is Load.Ok) return@LazyColumn
@@ -284,7 +291,8 @@ fun NotificationsScreen(app: App, onOpen: (String) -> Unit) {
             items = list; page = 1; hasNext = next
             Load.Ok(Unit)
         } catch (e: Exception) {
-            Load.Failed(if (app.prefs.user.value == null) "Sign in from Settings to see your notifications." else e.message ?: "Could not load notifications.")
+            if (app.prefs.user.value == null) Load.Failed("Sign in from Settings to see your notifications.")
+            else Load.Failed(e, "Could not load notifications.")
         }
     }
     LoadBox(state, { state = Load.Busy; attempt++ }) {

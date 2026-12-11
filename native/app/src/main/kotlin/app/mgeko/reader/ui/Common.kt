@@ -1,6 +1,7 @@
 package app.mgeko.reader.ui
 
-import app.mgeko.reader.SiteVerifyActivity
+import app.mgeko.reader.rememberOpenSite
+import app.mgeko.reader.site.HttpError
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,27 +42,23 @@ import coil3.compose.AsyncImage
 sealed interface Load<out T> {
     data object Busy : Load<Nothing>
     data class Ok<T>(val value: T) : Load<T>
-    data class Failed(val message: String) : Load<Nothing>
+    data class Failed(val message: String, val challenge: Boolean = false) : Load<Nothing> {
+        constructor(error: Throwable, fallback: String = "Something went wrong.") :
+            this(errorText(error, fallback), error is HttpError && error.challenge)
+    }
 }
 
 @Composable
-fun <T> LoadBox(state: Load<T>, onRetry: () -> Unit, modifier: Modifier = Modifier, content: @Composable (T) -> Unit) {
+fun <T> LoadBox(state: Load<T>, onRetry: () -> Unit, modifier: Modifier = Modifier, sitePath: String = "/", content: @Composable (T) -> Unit) {
     when (state) {
         is Load.Ok -> content(state.value)
         Load.Busy -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         is Load.Failed -> {
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            val verify = androidx.activity.compose.rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
-            ) { if (it.resultCode == android.app.Activity.RESULT_OK) onRetry() }
-            val blocked = state.message.contains("(403)")
             Column(modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text(state.message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (blocked) {
-                    Button(
-                        onClick = { verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java)) },
-                        modifier = Modifier.padding(top = 16.dp),
-                    ) { Text("Verify on mgeko.cc") }
+                if (state.challenge) {
+                    val open = rememberOpenSite(onReturn = onRetry)
+                    Button(onClick = { open(sitePath) }, modifier = Modifier.padding(top = 16.dp)) { Text("Open in browser") }
                     androidx.compose.material3.OutlinedButton(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) { Text("Retry") }
                 } else {
                     Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) { Text("Retry") }

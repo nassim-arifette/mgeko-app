@@ -33,7 +33,6 @@
             </intent-filter>
         </activity>
         <activity android:name=".SiteLoginActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.DayNight" />
-        <activity android:name=".SiteVerifyActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.DayNight" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

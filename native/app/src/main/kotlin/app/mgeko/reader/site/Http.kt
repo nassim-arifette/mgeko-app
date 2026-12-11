@@ -26,17 +26,32 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Mobile Safari/537.36"
+enum class SiteRestriction(val syncMessage: String) {
+    BROWSER_CHECK("Sync paused. mgeko is asking the app for a browser check."),
+    FORBIDDEN("Sync paused. mgeko denied access (403)."),
+}
 
-class HttpError(val status: Int, url: String) : IOException(
+class HttpError(val status: Int, url: String, val challenge: Boolean = false) : IOException(
     when {
-        status == 403 || status == 429 || status == 503 -> "mgeko refused the request ($status), probably its anti-bot protection. Wait a moment and try again."
+        challenge -> "mgeko requires a browser check. You can continue on the site. The app will retry when you return."
+        status == 403 -> "mgeko denied access to this page (403)."
+        status == 429 -> "Too many requests. Try again later (429)."
         status == 401 -> "Your session expired: sign in again in Settings."
         status == 404 -> "This page no longer exists on mgeko."
         status >= 500 -> "mgeko is having trouble ($status). Try again later."
         else -> "HTTP $status — $url"
     },
-)
+) {
+    val restriction: SiteRestriction? get() = when {
+        challenge -> SiteRestriction.BROWSER_CHECK
+        status == 403 -> SiteRestriction.FORBIDDEN
+        else -> null
+    }
+}
+
+internal fun Response.checkForSiteChallenge(path: String) {
+    if (header("cf-mitigated").equals("challenge", ignoreCase = true)) throw HttpError(code, path, challenge = true)
+}
 
 /** Cookies kept in memory and mirrored to one small JSON file. */
 class PersistentCookieJar(private val file: File) : CookieJar {
@@ -52,7 +67,7 @@ class PersistentCookieJar(private val file: File) : CookieJar {
                 if (s.hostOnly) b.hostOnlyDomain(s.domain) else b.domain(s.domain)
                 if (s.secure) b.secure()
                 if (s.httpOnly) b.httpOnly()
-                put(b.build())
+                if (s.name != "cf_clearance") put(b.build())
             }
         }
     }
@@ -95,7 +110,9 @@ class PersistentCookieJar(private val file: File) : CookieJar {
         for (part in header.split(';')) {
             val i = part.indexOf('=')
             if (i <= 0) continue
-            put(Cookie.Builder().name(part.substring(0, i).trim()).value(part.substring(i + 1).trim()).hostOnlyDomain(url.host).path("/").expiresAt(far).secure().build())
+            val name = part.substring(0, i).trim()
+            if (name != "sessionid" && name != "csrftoken") continue
+            put(Cookie.Builder().name(name).value(part.substring(i + 1).trim()).hostOnlyDomain(url.host).path("/").expiresAt(far).secure().build())
         }
         persist()
     }
@@ -125,16 +142,14 @@ suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
  */
 class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private val cache: HttpCacheDao) {
     private val siteUrl = SITE.toHttpUrl()
-    private val anonClient = client.newBuilder().cookieJar(object : CookieJar {
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
-        override fun loadForRequest(url: HttpUrl) = this@Http.cookies.loadForRequest(url).filter { it.name == "cf_clearance" }
-    }).build()
+    private val anonClient = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
     private val stale = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var expiredBefore = 0L
 
     private suspend fun request(path: String, c: OkHttpClient = client): String {
         val req = Request.Builder().url(SITE + path).header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8").build()
         c.newCall(req).await().use { r ->
+            r.checkForSiteChallenge(path)
             if (r.code >= 400) throw HttpError(r.code, path)
             return withContext(Dispatchers.IO) { r.body.string() }
         }
@@ -144,6 +159,7 @@ class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private v
     suspend fun <T> scanAnon(path: String, scan: (okio.BufferedSource) -> T): T {
         val req = Request.Builder().url(SITE + path).header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8").build()
         anonClient.newCall(req).await().use { r ->
+            r.checkForSiteChallenge(path)
             if (r.code >= 400) throw HttpError(r.code, path)
             return withContext(Dispatchers.IO) { scan(r.body.source()) }
         }
@@ -158,7 +174,7 @@ class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private v
         val body = try {
             request(path)
         } catch (e: IOException) {
-            val unreachable = e !is HttpError || e.status >= 500 || e.status == 403 || e.status == 429
+            val unreachable = e !is HttpError || e.challenge || e.status >= 500 || e.status == 403 || e.status == 429
             if (hit == null || !unreachable) throw e
             stale.add(path)
             return hit.body
@@ -189,7 +205,10 @@ class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private v
     private suspend fun send(path: String, body: RequestBody, referer: String = SITE + path): Pair<Int, String> {
         val b = Request.Builder().url(SITE + path).post(body).header("Referer", referer).header("Origin", SITE).header("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
         csrfToken()?.let { b.header("X-CSRFToken", it) }
-        client.newCall(b.build()).await().use { r -> return r.code to withContext(Dispatchers.IO) { r.body.string() } }
+        client.newCall(b.build()).await().use { r ->
+            r.checkForSiteChallenge(path)
+            return r.code to withContext(Dispatchers.IO) { r.body.string() }
+        }
     }
 
     suspend fun postForm(path: String, form: Map<String, String>): Pair<Int, String> =
