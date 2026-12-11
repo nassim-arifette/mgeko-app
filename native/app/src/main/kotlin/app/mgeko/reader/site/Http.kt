@@ -27,13 +27,13 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 enum class SiteRestriction(val syncMessage: String) {
-    BROWSER_CHECK("Sync paused. mgeko is asking the app for a browser check."),
+    BROWSER_CHECK("Sync paused. mgeko's security check is blocking the app."),
     FORBIDDEN("Sync paused. mgeko denied access (403)."),
 }
 
 class HttpError(val status: Int, url: String, val challenge: Boolean = false) : IOException(
     when {
-        challenge -> "mgeko requires a browser check. You can continue on the site. The app will retry when you return."
+        challenge -> "mgeko's security check is blocking this request. Try again later."
         status == 403 -> "mgeko denied access to this page (403)."
         status == 429 -> "Too many requests. Try again later (429)."
         status == 401 -> "Your session expired: sign in again in Settings."

@@ -77,10 +77,6 @@ class App : Application(), SingletonImageLoader.Factory {
 
     suspend fun syncLibrary(): String? = librarySync.run()
 
-    fun retryPausedLibrary() {
-        if (repo.blocked.value != null) scope.launch { syncLibrary() }
-    }
-
     override fun onCreate() {
         super.onCreate()
         instance = this

@@ -1,6 +1,5 @@
 package app.mgeko.reader.ui
 
-import app.mgeko.reader.rememberOpenSite
 import app.mgeko.reader.data.Downloads
 import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
@@ -162,6 +161,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             val account by app.profile.collectAsState()
             LaunchedEffect(user) { runCatching { app.site.profile() }.onSuccess(app::setProfile) }
             val syncing by app.repo.syncing.collectAsState()
+            val blocked by app.repo.blocked.collectAsState()
             // Header: picture in the middle over the app gradient, then the names.
             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                 .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFFF4F79), androidx.compose.ui.graphics.Color(0xFF8B5CFF))))
@@ -177,7 +177,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                 Column(Modifier.padding(vertical = 4.dp)) {
                     Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }
                     Item("Notifications", "Replies and votes on your comments", onClick = onNotifications)
-                    Item("Sync bookmarks", if (syncing != null) syncing!!.ifEmpty { "Syncing…" } else "Library follows your mgeko bookmarks", enabled = !busy && syncing == null, onClick = ::syncBookmarks)
+                    Item("Sync bookmarks", syncing?.ifEmpty { "Syncing…" } ?: blocked?.syncMessage ?: "Library follows your mgeko bookmarks", enabled = !busy && syncing == null, onClick = ::syncBookmarks)
                     Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }
                 }
             }
@@ -268,14 +268,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         }
         if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
-        val blocked by app.repo.blocked.collectAsState()
-        val openSite = rememberOpenSite(returnRetriesLibrary = true) { if (user != null) syncBookmarks() }
         Panel("App") {
-            Item(
-                "Open mgeko.cc in browser",
-                blocked?.syncMessage ?: if (user != null) "Return to retry bookmark sync" else "Visit the site",
-                enabled = !busy,
-            ) { openSite(if (user != null) "/portal/bookmark/" else "/") }
         Choice("Theme", listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> set { it.copy(theme = v) } }
         Toggle("Hide mature series", s.safeMode) { v -> set { it.copy(safeMode = v) } }
 

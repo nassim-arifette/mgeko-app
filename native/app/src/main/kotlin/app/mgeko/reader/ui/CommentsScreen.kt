@@ -1,6 +1,5 @@
 package app.mgeko.reader.ui
 
-import app.mgeko.reader.rememberOpenSite
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -94,8 +93,6 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
     val scope = rememberCoroutineScope()
 
     val retryComments: () -> Unit = { state = Load.Busy; attempt++ }
-    val openSite = rememberOpenSite(onReturn = retryComments)
-    val sitePath = if (composerFirst) "/reader/en/${android.net.Uri.encode(location)}/" else "/"
     fun act(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -194,7 +191,6 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
                 Load.Busy -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
                 is Load.Failed -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(now.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (now.challenge) TextButton({ openSite(sitePath) }) { Text("Open in browser") }
                     TextButton(retryComments) { Text("Retry") }
                 }
                 is Load.Ok -> {
@@ -208,7 +204,7 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
         if (header == null) sorts()
         if (composerFirst) composer()
         // Under a header the list is always there, so the header stays while the comments load or fail.
-        LoadBox(if (header == null) state else Load.Ok(Unit), retryComments, Modifier.weight(1f), sitePath) {
+        LoadBox(if (header == null) state else Load.Ok(Unit), retryComments, Modifier.weight(1f)) {
             LazyColumn(Modifier.weight(1f)) {
                 if (header != null) {
                     header()
@@ -218,7 +214,6 @@ fun CommentsScreen(app: App, location: String, composerFirst: Boolean = false, e
                     if (now is Load.Failed) item {
                         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(now.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (now.challenge) TextButton({ openSite(sitePath) }) { Text("Open in browser") }
                             TextButton(retryComments) { Text("Retry") }
                         }
                     }

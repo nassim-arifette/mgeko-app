@@ -130,7 +130,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         },
         confirmButton = { TextButton({ rating = false }) { Text("Cancel") } },
     )
-    LoadBox(state, { state = Load.Busy; attempt++ }, sitePath = "/manga/${android.net.Uri.encode(slug)}/") { d ->
+    LoadBox(state, { state = Load.Busy; attempt++ }) { d ->
         val readIds = remember(read) { read.toHashSet() }
         val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
         var tab by rememberSaveable { mutableIntStateOf(0) }

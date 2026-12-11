@@ -1,7 +1,5 @@
 package app.mgeko.reader.reader
 
-import app.mgeko.reader.openSite
-import app.mgeko.reader.site.HttpError
 import app.mgeko.reader.ui.CommentsScreen
 import app.mgeko.reader.ui.MgekoTheme
 import android.content.Context
@@ -64,14 +62,6 @@ class ReaderActivity : ComponentActivity() {
     private var chapter: ChapterData? = null
     private var position = 0
     private var loading: Job? = null
-    private var pendingRetry: (() -> Unit)? = null
-    @android.annotation.SuppressLint("InvalidFragmentVersionForActivityResult")
-    private val browserLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
-        app.retryPausedLibrary()
-        val retry = pendingRetry
-        pendingRetry = null
-        retry?.invoke()
-    }
     private var cover = ""
     private var finished: String? = null
     private lateinit var endPanel: LinearLayout
@@ -394,21 +384,10 @@ class ReaderActivity : ComponentActivity() {
             .show()
     }
 
-    private fun message(text: String?, sitePath: String? = null, retry: (() -> Unit)? = null) {
+    private fun message(text: String?, retry: (() -> Unit)? = null) {
         content?.let(root::removeView)
-        content = when {
-            text == null -> ProgressBar(this)
-            retry != null && sitePath != null -> LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                addView(label("$text\n\nTap to retry.") { retry() }.apply { gravity = Gravity.CENTER })
-                addView(pill("Open in browser") {
-                    pendingRetry = retry
-                    browserLauncher.openSite(this@ReaderActivity, sitePath)
-                }.apply { background = round(0xFFFF4D8D.toInt(), 20) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            }
-            else -> label(if (retry != null) "$text\n\nTap to retry." else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
-        }
+        content = if (text == null) ProgressBar(this)
+        else label(if (retry != null) "$text\n\nTap to retry." else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
 
@@ -430,8 +409,7 @@ class ReaderActivity : ComponentActivity() {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val path = if (e is HttpError && e.challenge) "/reader/en/${android.net.Uri.encode(id)}/" else null
-                message(e.message ?: "Could not load the chapter.", path) { open(id) }
+                message(e.message ?: "Could not load the chapter.") { open(id) }
             }
         }
     }

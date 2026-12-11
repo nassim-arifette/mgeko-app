@@ -55,6 +55,28 @@ class SiteChallengeTest {
         }
     }
 
+    @Test fun retryLoadsTheSameChapterNativelyWhenTheSiteAcceptsIt() {
+        val id = "series-chapter-1"
+        val page = "https://example.org/page.jpg"
+        var attempts = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals("/reader/en/$id/", chain.request().url.encodedPath)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).message("test")
+                .apply {
+                    if (++attempts == 1) {
+                        code(403).header("cf-mitigated", "challenge").body("security check".toResponseBody())
+                    } else {
+                        code(200).body("""<div id="chapter-reader"><img src="$page"></div>""".toResponseBody())
+                    }
+                }.build()
+        }.build()
+        val api = SiteApi(Http(client, PersistentCookieJar(temp.newFile()), cache))
+        val error = assertThrows(HttpError::class.java) { runBlocking { api.chapter(id) } }
+        assertEquals(SiteRestriction.BROWSER_CHECK, error.restriction)
+        assertEquals(listOf(page), runBlocking { api.chapter(id) }.pages)
+        assertEquals(2, attempts)
+    }
+
     @Test fun savedPasswordLoginOnlyAdoptsAccountCookies() {
         val file = temp.newFile()
         val url = SITE.toHttpUrl()

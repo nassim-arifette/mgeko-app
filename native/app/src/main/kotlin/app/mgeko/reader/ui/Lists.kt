@@ -1,7 +1,5 @@
 package app.mgeko.reader.ui
 
-import app.mgeko.reader.rememberOpenSite
-import app.mgeko.reader.site.SiteRestriction
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -217,10 +215,6 @@ fun HomeScreen(
                     item {
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(m.message, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                            if (m.challenge) {
-                                val open = rememberOpenSite { app.http.expire(); attempt++ }
-                                TextButton({ open("/") }) { Text("Open in browser") }
-                            }
                             TextButton({ attempt++ }) { Text("Retry") }
                         }
                     }
@@ -372,7 +366,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
             items(recent) { q -> AssistChip({ query = q }, { Text(q) }) }
             item { AssistChip({ scope.launch { app.prefs.clearRecentSearches() } }, { Text("Clear") }) }
         }
-        LoadBox(state, { attempt++ }, sitePath = "/browse-comics/") {
+        LoadBox(state, { attempt++ }) {
             MangaGrid(state = grid) {
                 items(items, key = { it.slug }) { m -> MangaTile(m.title, m.cover, m.latest ?: m.rating?.let { "★ $it" }, m.badge) { open(m.slug) } }
                 if (items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No series found.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -415,7 +409,6 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
     }
     // Opening the tab checks for new chapters, unless that was done in the last minute.
     LaunchedEffect(Unit) { if (app.repo.blocked.value == null && System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
-    val openSite = rememberOpenSite(returnRetriesLibrary = true, onReturn = refresh)
     PullToRefreshBox(pulled && refreshing, { pulled = true; refresh() }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -438,9 +431,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(restriction.syncMessage, Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (restriction == SiteRestriction.BROWSER_CHECK) {
-                        TextButton({ openSite("/portal/bookmark/") }) { Text("Open in browser") }
-                    }
+                    TextButton(refresh) { Text("Retry") }
                 }
             }
             if (refreshing && entries.isNotEmpty()) Text(if (progress.isNullOrEmpty()) "Syncing bookmarks…" else progress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, bottom = 4.dp))
