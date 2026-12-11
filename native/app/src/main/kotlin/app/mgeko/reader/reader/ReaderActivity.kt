@@ -1,5 +1,8 @@
 package app.mgeko.reader.reader
 
+import app.mgeko.reader.SiteVerifyActivity
+import app.mgeko.reader.site.HttpError
+
 import app.mgeko.reader.ui.CommentsScreen
 import app.mgeko.reader.ui.MgekoTheme
 import android.content.Context
@@ -384,10 +387,15 @@ class ReaderActivity : ComponentActivity() {
             .show()
     }
 
-    private fun message(text: String?, retry: (() -> Unit)? = null) {
+    @android.annotation.SuppressLint("InvalidFragmentVersionForActivityResult")
+    private val verify = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) requestedChapter?.let(::open)
+    }
+
+    private fun message(text: String?, action: String = "Tap to retry.", retry: (() -> Unit)? = null) {
         content?.let(root::removeView)
         content = if (text == null) ProgressBar(this)
-        else label(if (retry != null) "$text\n\nTap to retry." else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
+        else label(if (retry != null) "$text\n\n$action" else text) { retry?.invoke() }.apply { gravity = Gravity.CENTER }
         root.addView(content, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
 
@@ -409,7 +417,11 @@ class ReaderActivity : ComponentActivity() {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.message ?: "Could not load the chapter.") { open(id) }
+                if (e is HttpError && e.challenge) {
+                    message(e.message, "Tap to verify on mgeko.cc.") { verify.launch(Intent(this@ReaderActivity, SiteVerifyActivity::class.java)) }
+                } else {
+                    message(e.message ?: "Could not load the chapter.") { open(id) }
+                }
             }
         }
     }

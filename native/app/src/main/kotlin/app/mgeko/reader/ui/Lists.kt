@@ -1,5 +1,8 @@
 package app.mgeko.reader.ui
 
+import app.mgeko.reader.SiteVerifyActivity
+import app.mgeko.reader.site.SiteRestriction
+
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -425,7 +428,20 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                 }
             }
             val restriction = blocked
-            if (restriction != null && !refreshing) {
+            if (restriction == SiteRestriction.BROWSER_CHECK && !refreshing) {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val verify = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+                ) { if (it.resultCode == android.app.Activity.RESULT_OK) refresh() }
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(restriction.syncMessage, Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton({ verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java)) }) { Text("Verify") }
+                    TextButton(refresh) { Text("Retry") }
+                }
+            } else if (restriction != null && !refreshing) {
                 Row(
                     Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,

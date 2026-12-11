@@ -47,6 +47,7 @@ class SiteLoginActivity : ComponentActivity() {
                     if ("sessionid=" !in header) return
                     lifecycleScope.launch {
                         app.cookies.importHeader(SITE.toHttpUrl(), header)
+                        app.cookies.importCheck(SITE.toHttpUrl(), header)
                         val session = app.site.session()
                         if (!session.loggedIn) return@launch
                         app.prefs.setUser(session.user)

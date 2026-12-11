@@ -29,6 +29,13 @@ class App : Application(), SingletonImageLoader.Factory {
     val prefs by lazy { Prefs(this, scope) }
     val cookies by lazy { PersistentCookieJar(File(filesDir, "cookies.json")) }
 
+    /** The WebView's own User-Agent, used for every app request so a Cloudflare clearance earned in the
+     * verification screen stays valid for OkHttp (mgeko binds it to IP + User-Agent only). */
+    val userAgent: String by lazy {
+        runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }
+            .getOrDefault("MgekoReader/${BuildConfig.VERSION_NAME} (Android)")
+    }
+
     /** One client for pages, covers, reader images and downloads, so they share the connection pool. */
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -36,7 +43,7 @@ class App : Application(), SingletonImageLoader.Factory {
             .cookieJar(cookies)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", "MgekoReader/${BuildConfig.VERSION_NAME} (Android)").build()) }
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", userAgent).build()) }
             .build()
     }
     val http by lazy { Http(client, cookies, db.httpCache()) }
@@ -76,6 +83,12 @@ class App : Application(), SingletonImageLoader.Factory {
     }
 
     suspend fun syncLibrary(): String? = librarySync.run()
+
+    /** Called once the verification screen got a real answer from mgeko: unblocks sync and starts it. */
+    fun onVerified() {
+        repo.blocked.value = null
+        scope.launch { syncLibrary() }
+    }
 
     override fun onCreate() {
         super.onCreate()

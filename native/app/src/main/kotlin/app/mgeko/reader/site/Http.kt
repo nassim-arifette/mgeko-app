@@ -117,6 +117,18 @@ class PersistentCookieJar(private val file: File) : CookieJar {
         persist()
     }
 
+    /** Adopts the Cloudflare cookies the in-app check earned. Kept in memory only: a clearance that
+     * outlives its server-side binding is worthless, so nothing stale comes back on restart. */
+    fun importCheck(url: HttpUrl, header: String) {
+        for (part in header.split(';')) {
+            val i = part.indexOf('=')
+            if (i <= 0) continue
+            val name = part.substring(0, i).trim()
+            if (!name.startsWith("cf_")) continue
+            put(Cookie.Builder().name(name).value(part.substring(i + 1).trim()).hostOnlyDomain(url.host).path("/").secure().build())
+        }
+    }
+
     fun clear() {
         cookies.clear()
         persist()
@@ -142,7 +154,11 @@ suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
  */
 class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private val cache: HttpCacheDao) {
     private val siteUrl = SITE.toHttpUrl()
-    private val anonClient = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+    private val anonClient = client.newBuilder().cookieJar(object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
+        // Anonymous scans still ride the clearance the user earned in the app, never the account cookies.
+        override fun loadForRequest(url: HttpUrl) = this@Http.cookies.loadForRequest(url).filter { it.name.startsWith("cf_") }
+    }).build()
     private val stale = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var expiredBefore = 0L
 
@@ -189,6 +205,14 @@ class Http(val client: OkHttpClient, val cookies: PersistentCookieJar, private v
 
     /** True when the last answer for a path starting with `prefix` was an expired copy served because the site was unreachable. */
     fun servedStale(prefix: String): Boolean = stale.any { it.startsWith(prefix) }
+
+    /** True when mgeko answers a real request right now; this is what proves a verification actually unlocked the app. */
+    suspend fun reachable(): Boolean = try {
+        getText("/", fresh = true, cacheable = false)
+        true
+    } catch (e: IOException) {
+        false
+    }
 
     /** Makes every cached answer due for a new request while keeping it as the offline fallback. */
     fun expire() {

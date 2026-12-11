@@ -1,6 +1,8 @@
 package app.mgeko.reader.ui
 
 import app.mgeko.reader.data.Downloads
+import app.mgeko.reader.SiteVerifyActivity
+import app.mgeko.reader.site.SiteRestriction
 import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
 import androidx.compose.foundation.background
@@ -162,6 +164,10 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             LaunchedEffect(user) { runCatching { app.site.profile() }.onSuccess(app::setProfile) }
             val syncing by app.repo.syncing.collectAsState()
             val blocked by app.repo.blocked.collectAsState()
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val verify = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                if (it.resultCode == android.app.Activity.RESULT_OK) syncBookmarks()
+            }
             // Header: picture in the middle over the app gradient, then the names.
             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                 .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFFF4F79), androidx.compose.ui.graphics.Color(0xFF8B5CFF))))
@@ -178,6 +184,10 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                     Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }
                     Item("Notifications", "Replies and votes on your comments", onClick = onNotifications)
                     Item("Sync bookmarks", syncing?.ifEmpty { "Syncing…" } ?: blocked?.syncMessage ?: "Library follows your mgeko bookmarks", enabled = !busy && syncing == null, onClick = ::syncBookmarks)
+                    if (blocked == SiteRestriction.BROWSER_CHECK)
+                        Item("Verify on mgeko.cc", "mgeko asks for a security check before the app can load", enabled = !busy, onClick = {
+                            verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java))
+                        })
                     Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }
                 }
             }

@@ -86,4 +86,29 @@ class SiteChallengeTest {
         assertEquals("test", jar.value(url, "csrftoken"))
         assertNull(jar.value(url, "cf_clearance"))
     }
+
+    @Test fun inAppCheckAdoptsClearanceButNothingElse() {
+        val file = temp.newFile()
+        val url = SITE.toHttpUrl()
+        val jar = PersistentCookieJar(file)
+        jar.importCheck(url, "cf_clearance=abc; sessionid=secret; cf_chl_rc=x; _ga=g")
+        assertEquals("abc", jar.value(url, "cf_clearance"))
+        assertEquals("x", jar.value(url, "cf_chl_rc"))
+        assertNull(jar.value(url, "sessionid"))
+        // In memory only: a restarted jar does not bring back a dead clearance.
+        assertNull(PersistentCookieJar(file).value(url, "cf_clearance"))
+    }
+
+    @Test fun reachableFollowsTheRealAnswer() {
+        var challenge = true
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .message("test").body("<html></html>".toResponseBody())
+                .apply { if (challenge) code(403).header("cf-mitigated", "challenge") else code(200) }.build()
+        }.build()
+        val http = Http(client, PersistentCookieJar(temp.newFile()), cache)
+        assertFalse(runBlocking { http.reachable() })
+        challenge = false
+        assert(runBlocking { http.reachable() })
+    }
 }
