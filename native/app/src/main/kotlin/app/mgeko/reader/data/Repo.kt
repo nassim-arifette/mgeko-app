@@ -139,7 +139,6 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
      * pages arrive. Called through LibrarySync. Returns a short message when something went wrong, null otherwise.
      */
     suspend fun sync(onError: (String, Throwable) -> Unit): String? {
-        if (prefs.sessionExpired.value) return SessionExpired().message
         try {
             syncing.value = ""
             var problem: String? = null
