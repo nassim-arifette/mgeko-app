@@ -60,6 +60,8 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     private suspend fun syncBookmarks(onProgress: (Int, Int) -> Unit = { _, _ -> }): Synced {
         val have = db.library().all().associateByTo(HashMap()) { it.slug }
         val known = have.keys.toHashSet()
+        // Don't restore a marker the reader removed while bookmark requests were in flight.
+        val alreadyRead = db.read().all().toHashSet()
         val covered = HashSet<String>()
         var added = 0
         // Each bookmark page is written as it arrives, so the library fills up while the others load.
@@ -79,7 +81,10 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                         latestAt = chapterTime("", m.updated.orEmpty(), now).takeIf { it > 0 } ?: e.latestAt,
                         checkedAt = now,
                     )
-                    if (m.latestViewed == true) viewed += ReadChapter(m.slug, m.latestId)
+                    if (m.latestViewed == true) {
+                        val marker = ReadChapter(m.slug, m.latestId)
+                        if (alreadyRead.add(marker)) viewed += marker
+                    }
                 }
                 // Unchanged rows are left alone: the library screen is not redrawn for nothing.
                 if (e != old) {
