@@ -78,13 +78,18 @@ class App : Application(), SingletonImageLoader.Factory {
     val trackerSync by lazy { app.mgeko.reader.data.TrackerSync(db, site, client, java.io.File(filesDir, "tracker-sync.json")) }
     val trackers by lazy { app.mgeko.reader.data.Trackers(db, site, client, java.io.File(filesDir, "tracker-links.json")) }
     val repo by lazy { app.mgeko.reader.data.Repo(db, site, prefs) }
-    private val librarySync = LibrarySync(scope) {
-        repo.sync { where, e -> log.add(where, e) }.also { problem ->
-            if (problem == null) libraryRefreshedAt = System.currentTimeMillis()
+    private val librarySync = LibrarySync(scope, { prefs.sessionVersion() }) {
+        repo.sync { where, e -> log.add(where, e) }.also { result ->
+            if (result.problem == null) libraryRefreshedAt = System.currentTimeMillis()
         }
     }
 
-    suspend fun syncLibrary(): String? = librarySync.run()
+    suspend fun syncLibrary(): String? = librarySync.run().problem
+
+    suspend fun syncAfterSignIn(): String {
+        val result = librarySync.run()
+        return result.problem ?: "Signed in. ${result.added} series added from your bookmarks."
+    }
 
     /** Called once the verification screen got a real answer from mgeko: unblocks sync and starts it. */
     fun onVerified() {

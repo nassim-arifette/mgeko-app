@@ -143,7 +143,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
     }
     var profile by remember(user) { mutableStateOf<app.mgeko.reader.site.Profile?>(null) }
     val siteLogin = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) run { "Signed in. ${app.repo.importBookmarks()} series added from your bookmarks." }
+        if (r.resultCode == Activity.RESULT_OK) run { app.syncAfterSignIn() }
     }
     var trackNote by rememberSaveable { mutableStateOf("") }
     var unmatched by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
@@ -223,7 +223,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                         if (!session.loggedIn) throw IllegalStateException("Wrong username or password.")
                         app.prefs.setUser(session.user ?: name.trim())
                         pass = ""
-                        "Signed in. ${app.repo.importBookmarks()} series added from your bookmarks."
+                        app.syncAfterSignIn()
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Sign in") }
                 if (!creating) OutlinedButton(enabled = !busy, onClick = { siteLogin.launch(Intent(app, SiteLoginActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("Use a saved password") }

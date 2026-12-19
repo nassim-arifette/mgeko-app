@@ -45,13 +45,39 @@ class AccountSessionTest {
 
     @After fun close() = scope.cancel()
 
-    private fun site(reply: (String) -> Pair<Int, String>): SiteApi {
+    private fun site(reply: (String) -> Pair<Int, String>) = SiteApi(http(reply))
+
+    private fun http(reply: (String) -> Pair<Int, String>): Http {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val (code, body) = reply(chain.request().url.encodedPath)
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(code).message("test").body(body.toResponseBody()).build()
         }.build()
-        return SiteApi(Http(client, PersistentCookieJar(temp.newFile()), cache))
+        return Http(client, PersistentCookieJar(temp.newFile()), cache)
+    }
+
+    @Test fun firstCommentVoteAndProfileWithSimulatedServer() = runBlocking {
+        var eligible = false
+        val client = http { path ->
+            if (!eligible) 403 to """{"code":"account_too_new"}"""
+            else 200 to when (path) {
+                "/cmt/new/comment/" -> """{"id":7,"data":"Hello","can_delete":true}"""
+                "/cmt/add/comment/like/" -> """{"status":"added","likes":1,"dislikes":0}"""
+                "/cmt/upload/commentor/avatar/" -> """{"uploaded":1,"url":"https://example.org/avatar.png"}"""
+                "/cmt/delete/comment/" -> """{"status":"success"}"""
+                else -> error("Unexpected endpoint")
+            }
+        }
+        val comments = Comments(client)
+        val denied = runCatching { comments.add("one", "Hello", false) }.exceptionOrNull()
+        assertTrue(denied?.message.orEmpty().contains("7 days"))
+        eligible = true
+        val comment = requireNotNull(comments.add("one", "Hello", false))
+        assertEquals("Hello", comment.text)
+        assertTrue(comment.canDelete)
+        assertEquals(Triple(1, 0, true), comments.vote(comment.id, true))
+        assertEquals("https://example.org/avatar.png", SiteApi(client).uploadAvatar(byteArrayOf(1), "image/png"))
+        comments.delete(comment.id)
     }
 
     @Test fun passwordFieldInHeaderDoesNotInvalidateAccountPages() = runBlocking {

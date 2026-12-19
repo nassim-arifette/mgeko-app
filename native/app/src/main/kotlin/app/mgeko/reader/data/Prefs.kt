@@ -118,6 +118,9 @@ class Prefs internal constructor(
         if (name == null) clearProfile()
     }
 
+    internal suspend fun sessionVersion(): Long = store.data.first()[K.sessionVersion] ?: 0L
+    internal suspend fun signedIn(): Boolean = store.data.first()[K.user] != null
+
     suspend fun <T> withSession(request: suspend () -> T): T {
         val before = store.data.first()
         if (before[K.user] == null) throw SessionExpired()

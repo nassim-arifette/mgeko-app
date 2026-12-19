@@ -382,8 +382,8 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
 fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = {}) {
     val user by app.prefs.user.collectAsState()
     val expired by app.prefs.sessionExpired.collectAsState()
-    val entries by app.db.library().watch().collectAsState(emptyList())
-    val read by app.db.read().watchLatestRead().collectAsState(emptyList())
+    val entries by remember(app) { app.db.library().watch() }.collectAsState(emptyList())
+    val read by remember(app) { app.db.read().watchLatestRead() }.collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
     val context = androidx.compose.ui.platform.LocalContext.current
     val toast = { text: String -> android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show() }
@@ -462,6 +462,12 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
             }
             MangaGrid {
                 items(shown, key = { it.slug }) { e ->
+                    if (!refreshing && restriction == null && e.rating == null) {
+                        LaunchedEffect(e.slug) {
+                            kotlinx.coroutines.delay(300)
+                            app.repo.loadRating(e.slug)
+                        }
+                    }
                     val sub = listOfNotNull(e.latestChapter, e.latestAt?.let(::timeAgo)).joinToString(" · ")
                     MangaTile(e.title, e.cover, sub, if (e.latestId != null && e.latestId !in readIds) "New" else null, e.rating) { onManga(e.slug) }
                 }
