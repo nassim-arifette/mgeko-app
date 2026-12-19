@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 class App : Application(), SingletonImageLoader.Factory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val db by lazy { Db.open(this) }
-    val prefs by lazy { Prefs(this, scope) }
+    val prefs by lazy { Prefs(this, scope) { setProfile(null) } }
     val cookies by lazy { PersistentCookieJar(File(filesDir, "cookies.json")) }
 
     /** The WebView's own User-Agent, used for every app request so a Cloudflare clearance earned in the
@@ -67,6 +67,8 @@ class App : Application(), SingletonImageLoader.Factory {
     /** When the library was last checked for new chapters, so opening its tab again shortly after does not repeat it. */
     @Volatile var libraryRefreshedAt = 0L
 
+    suspend fun loadProfile() = prefs.withSession { site.profile() }.also(::setProfile)
+
     fun setProfile(p: app.mgeko.reader.site.Profile?) {
         profile.value = p
         runCatching { if (p == null) profileFile.delete() else profileFile.writeText(listOf(p.email, p.commentName.orEmpty(), p.avatar).joinToString("\n")) }
@@ -76,13 +78,18 @@ class App : Application(), SingletonImageLoader.Factory {
     val trackerSync by lazy { app.mgeko.reader.data.TrackerSync(db, site, client, java.io.File(filesDir, "tracker-sync.json")) }
     val trackers by lazy { app.mgeko.reader.data.Trackers(db, site, client, java.io.File(filesDir, "tracker-links.json")) }
     val repo by lazy { app.mgeko.reader.data.Repo(db, site, prefs) }
-    private val librarySync = LibrarySync(scope) {
-        repo.sync { where, e -> log.add(where, e) }.also { problem ->
-            if (problem == null) libraryRefreshedAt = System.currentTimeMillis()
+    private val librarySync = LibrarySync<app.mgeko.reader.data.Repo.SyncResult>(scope, { prefs.sessionVersion() }) { onImported ->
+        repo.sync(onImported) { where, e -> log.add(where, e) }.also { result ->
+            if (result.problem == null) libraryRefreshedAt = System.currentTimeMillis()
         }
     }
 
-    suspend fun syncLibrary(): String? = librarySync.run()
+    suspend fun syncLibrary(): String? = librarySync.run().problem
+
+    suspend fun syncAfterSignIn(): String {
+        val result = librarySync.run(bookmarksOnly = true)
+        return result.problem ?: "Signed in. ${result.added} series added from your bookmarks."
+    }
 
     /** Called once the verification screen got a real answer from mgeko: unblocks sync and starts it. */
     fun onVerified() {
@@ -105,7 +112,7 @@ class App : Application(), SingletonImageLoader.Factory {
                     var nextTry = 0L
                     while (true) {
                         val now = System.currentTimeMillis()
-                        if (repo.blocked.value == null && now >= nextTry && now - libraryRefreshedAt > SYNC_EVERY) {
+                        if (!prefs.sessionExpired.value && repo.blocked.value == null && now >= nextTry && now - libraryRefreshedAt > SYNC_EVERY) {
                             if (syncLibrary() != null) nextTry = System.currentTimeMillis() + 120_000L
                         }
                         kotlinx.coroutines.delay(30_000)

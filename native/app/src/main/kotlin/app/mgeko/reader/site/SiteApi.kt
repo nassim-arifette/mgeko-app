@@ -9,43 +9,57 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.jsoup.Jsoup
+import org.jsoup.select.Selector
 import java.net.URLEncoder
-import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.withPermit
 
 data class Session(val loggedIn: Boolean, val user: String?)
 
+class SessionExpired : IllegalStateException("Your mgeko session expired. Sign in again in Settings.")
+class AccountPageUnavailable : IllegalStateException("mgeko did not return the requested account page. Try again later.")
+
+private val PAGE_NUMBER = Regex("page=(\\d+)")
+private val CHAPTER_LABEL_PREFIX = Regex("^chapter\\s+", RegexOption.IGNORE_CASE)
+
 /** One page of `/portal/bookmark/`: its series and the highest page number it links to. */
 fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
-    if (html.contains("name=\"pass\"") || html.contains("name='pass'")) throw IllegalStateException("Not signed in")
     // Parse only the bookmark list and pagination when present, skipping the site chrome.
     val cut = html.indexOf("id=\"_libnovels\"").let { if (it > 0) html.lastIndexOf('<', it) else -1 }
     val doc = Jsoup.parse(if (cut > 0) html.substring(cut) else html)
-    val lastPage = doc.select(".pagination a[href*=page=]").mapNotNull { Regex("page=(\\d+)").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
+    // Login forms can appear in the header. Never sync recommendations from an unrelated page.
+    val list = doc.getElementById("_libnovels") ?: throw AccountPageUnavailable()
+    val lastPage = doc.select(".pagination a[href*=page=]").mapNotNull { PAGE_NUMBER.find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
     val out = LinkedHashMap<String, MangaCard>()
-    for (a in (doc.selectFirst("#_libnovels") ?: doc).select("a[href*=/manga/]")) {
+    val item = Selector.evaluatorOf("li")
+    val image = Selector.evaluatorOf("img")
+    val chapter = Selector.evaluatorOf(".latest-chapter a[href*=/reader/]")
+    val age = Selector.evaluatorOf(".novel-stats > span")
+    val viewed = Selector.evaluatorOf(".score i[class*=fa-eye]")
+    for (a in list.select("a[href*=/manga/]")) {
         val slug = mangaSlugFromHref(a.attr("href")) ?: continue
         if (slug in out) continue
-        val img = a.selectFirst("img") ?: a.closest("li")?.selectFirst("img")
+        val li = a.closest(item)
+        val img = a.selectFirst(image) ?: li?.selectFirst(image)
         val title = a.attr("title").ifEmpty { img?.attr("alt").orEmpty().ifEmpty { txt(a) } }
         if (title.isEmpty()) continue
         // The card also names the latest chapter and its age, which saves loading the series page to look for new chapters.
-        val li = a.closest("li")
-        val last = li?.selectFirst(".latest-chapter a[href*=/reader/]")
+        val last = li?.selectFirst(chapter)
         out[slug] = MangaCard(
             slug, title, imgSrc(img),
-            latest = last?.let { chapterLabel(txt(it).replace(Regex("^chapter\\s+", RegexOption.IGNORE_CASE), "")) }?.ifEmpty { null },
-            updated = li?.selectFirst(".novel-stats > span")?.let(::txt)?.ifEmpty { null },
+            latest = last?.let { chapterLabel(txt(it).replace(CHAPTER_LABEL_PREFIX, "")) }?.ifEmpty { null },
+            updated = li?.selectFirst(age)?.let(::txt)?.ifEmpty { null },
             latestId = chapterIdFromHref(last?.attr("href")),
-            latestViewed = li?.selectFirst(".score i[class*=fa-eye]")?.let { !it.hasClass("fa-eye-slash") },
+            latestViewed = li?.selectFirst(viewed)?.let { !it.hasClass("fa-eye-slash") },
         )
     }
     return out.values.toList() to maxOf(lastPage, 1)
 }
 
 class SiteApi(private val http: Http) {
-    @Serializable private data class UserCheck(val logged_in: Boolean = false, val user: String? = null)
+    @Serializable private data class UserCheck(val logged_in: Boolean, val user: String? = null)
 
     private fun obj(text: String): JsonObject? = runCatching { SiteJson.decodeFromString<JsonObject>(text) }.getOrNull()
     private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
@@ -76,7 +90,7 @@ class SiteApi(private val http: Http) {
 
     // ---- Series ----
 
-    suspend fun manga(slug: String, fresh: Boolean = false): MangaDetail = coroutineScope {
+    suspend fun manga(slug: String, fresh: Boolean = false): MangaDetail = withContext(Dispatchers.Default) {
         val page = async { http.getText("/manga/$slug/", fresh) }
         val chapters = async { runCatching { http.getText("/manga/$slug/all-chapters/", fresh) }.getOrNull() }
         parseManga(slug, page.await(), chapters.await())
@@ -109,10 +123,30 @@ class SiteApi(private val http: Http) {
 
     // ---- Account ----
 
-    suspend fun session(): Session = runCatching {
-        val d = SiteJson.decodeFromString<UserCheck>(http.getText("/usercheck/", fresh = true))
-        Session(d.logged_in, if (d.logged_in) d.user else null)
-    }.getOrDefault(Session(false, null))
+    suspend fun session(): Session {
+        val body = try {
+            http.getText("/usercheck/", fresh = true, cacheable = false)
+        } catch (e: HttpError) {
+            if (e.status == 401 && !e.challenge) return Session(false, null)
+            throw e
+        }
+        val d = try {
+            SiteJson.decodeFromString<UserCheck>(body)
+        } catch (_: kotlinx.serialization.SerializationException) {
+            throw AccountPageUnavailable()
+        }
+        return Session(d.logged_in, if (d.logged_in) d.user else null)
+    }
+
+    private suspend fun <T> accountPage(load: suspend () -> T): T = try {
+        load()
+    } catch (e: AccountPageUnavailable) {
+        if (!session().loggedIn) throw SessionExpired()
+        throw e
+    } catch (e: HttpError) {
+        if (e.status == 401 && !e.challenge) throw SessionExpired()
+        throw e
+    }
 
     private suspend fun formToken(path: String): String =
         Jsoup.parse(http.getText(path, fresh = true)).selectFirst("input[name=csrfmiddlewaretoken]")?.attr("value").orEmpty()
@@ -131,7 +165,9 @@ class SiteApi(private val http: Http) {
     }
 
     /** Email and comment display name from `/portal/settings/`; the name is null when the account has never commented. */
-    suspend fun profile(): Profile = parseProfile(http.getText("/portal/settings/", fresh = true))
+    suspend fun profile(): Profile = accountPage {
+        parseProfile(http.getText("/portal/settings/", fresh = true, cacheable = false))
+    }
 
     /** Changes the account email and/or password (empty password = unchanged). Returns the saved email. */
     suspend fun updateAccount(email: String, password: String): String {
@@ -177,10 +213,10 @@ class SiteApi(private val http: Http) {
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         onPage: (List<MangaCard>) -> Unit = {},
         parallel: Int = 12,
-    ): List<MangaCard> {
+    ): List<MangaCard> = accountPage {
         suspend fun page(n: Int): Pair<List<MangaCard>, Int> {
             val html = http.getText("/portal/bookmark/?page=$n", fresh = true, cacheable = false)
-            return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { parseBookmarksPage(html) }
+            return withContext(Dispatchers.Default) { parseBookmarksPage(html) }
         }
         val (first, rawLast) = page(1)
         val total = minOf(rawLast, 200)
@@ -189,7 +225,7 @@ class SiteApi(private val http: Http) {
         // The first page tells how many there are; the others run in parallel over HTTP/2.
         val gate = kotlinx.coroutines.sync.Semaphore(parallel)
         val done = java.util.concurrent.atomic.AtomicInteger(1)
-        val rest = kotlinx.coroutines.coroutineScope {
+        val rest = coroutineScope {
             (2..total).map { n ->
                 async {
                     gate.withPermit { page(n).first }.also {
@@ -202,6 +238,6 @@ class SiteApi(private val http: Http) {
         val out = LinkedHashMap<String, MangaCard>(first.size + rest.sumOf { it.size })
         for (m in first) out.putIfAbsent(m.slug, m)
         for (p in rest) for (m in p) out.putIfAbsent(m.slug, m)
-        return out.values.toList()
+        out.values.toList()
     }
 }

@@ -7,6 +7,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
+import org.jsoup.select.Selector
 import java.net.URLEncoder
 import java.util.Calendar
 import java.util.TimeZone
@@ -29,13 +30,20 @@ fun mangaSlugFromHref(href: String?): String? = href?.let { MANGA_HREF.find(it)?
 
 fun chapterIdFromHref(href: String?): String? = href?.let { READER_HREF.find(it)?.groupValues?.get(1) }
 
+private val CHAPTER_PREFIX = Regex("^.*-chapter-")
+private val CHAPTER_SUFFIX = Regex("(-eng)?(-li)?$", RegexOption.IGNORE_CASE)
+private val LANGUAGE_SUFFIX = Regex("-eng-?.*$", RegexOption.IGNORE_CASE)
+private val NUMBER_LABEL = Regex("^\\d+(-\\d+)?$")
+private val CHAPTER_NUMBER = Regex("-chapter-(\\d+)(?:-(\\d+))?(?=-|$)")
+private val VIEW_ID = Regex("(\\d+)\\s*\\)")
+
 /** "45-eng-li" -> "Chapter 45", "44-5-eng-li" -> "Chapter 44.5". */
 fun chapterLabel(raw: String): String {
     var s = raw.trim()
-        .replace(Regex("^.*-chapter-"), "")
-        .replace(Regex("(-eng)?(-li)?$", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("-eng-?.*$", RegexOption.IGNORE_CASE), "")
-    if (Regex("^\\d+(-\\d+)?$").matches(s)) return "Chapter " + s.replaceFirst("-", ".")
+        .replace(CHAPTER_PREFIX, "")
+        .replace(CHAPTER_SUFFIX, "")
+        .replace(LANGUAGE_SUFFIX, "")
+    if (NUMBER_LABEL.matches(s)) return "Chapter " + s.replaceFirst("-", ".")
     s = s.replace("-", " ").trim()
     return if (s.isEmpty()) raw else s.replaceFirstChar { it.uppercaseChar() }
 }
@@ -256,20 +264,30 @@ fun parseChapters(html: String): List<Chapter> = parseChapters(Jsoup.parse(html)
 private fun parseChapters(doc: Document): List<Chapter> {
     val seen = HashSet<String>()
     val out = ArrayList<Chapter>()
+    val link = Selector.evaluatorOf("a")
+    val date = Selector.evaluatorOf("time")
+    val number = Selector.evaluatorOf(".chapter-number")
+    val toggle = Selector.evaluatorOf("[onclick*=changeViewStatus]")
+    val marker = Selector.evaluatorOf(".vieweye")
+    val title = Selector.evaluatorOf(".chapter-title")
+    val stats = Selector.evaluatorOf(".chapter-stats")
     for (li in doc.select("ul.chapter-list li")) {
-        val id = chapterIdFromHref(li.selectFirst("a")?.attr("href")) ?: continue
+        val id = chapterIdFromHref(li.selectFirst(link)?.attr("href")) ?: continue
         if (!seen.add(id)) continue
         // Signed-out and signed-in pages use different markup; the order number is the site's global chapter id.
-        val time = li.selectFirst("time")
-        val num = (li.selectFirst(".chapter-number")?.childNodes()?.firstOrNull() as? TextNode)?.text()?.trim()
-        val viewId = li.selectFirst("[onclick*=changeViewStatus]")?.attr("onclick")?.let { Regex("(\\d+)\\s*\\)").find(it)?.groupValues?.get(1) }
-        val eye = li.selectFirst(".vieweye")
+        val time = li.selectFirst(date)
+        val label = txt(li.selectFirst(title)).ifEmpty {
+            (li.selectFirst(number)?.childNodes()?.firstOrNull() as? TextNode)?.text()?.trim().orEmpty()
+        }
+        val order = li.attr("data-orderno").toLongOrNull()?.takeIf { it != 0L }
+            ?: li.selectFirst(toggle)?.attr("onclick")?.let { VIEW_ID.find(it)?.groupValues?.get(1)?.toLongOrNull() }
+        val eye = li.selectFirst(marker)
         out += Chapter(
             id = id,
-            name = chapterLabel(txt(li.selectFirst(".chapter-title")).ifEmpty { num.orEmpty().ifEmpty { id } }),
+            name = chapterLabel(label.ifEmpty { id }),
             date = time?.attr("datetime").orEmpty(),
-            ago = txt(time).ifEmpty { txt(li.selectFirst(".chapter-stats")) },
-            order = li.attr("data-orderno").toLongOrNull()?.takeIf { it != 0L } ?: viewId?.toLongOrNull() ?: 0L,
+            ago = txt(time).ifEmpty { txt(li.selectFirst(stats)) },
+            order = order ?: 0L,
             viewed = eye?.let { !it.hasClass("fa-eye-slash") },
         )
     }
@@ -278,7 +296,7 @@ private fun parseChapters(doc: Document): List<Chapter> {
 
 /** Number of a chapter from its id (`…-chapter-45-eng-li`, `…-chapter-45-5-eng-li` for 45.5), or null. */
 fun chapterNumberOf(chapterId: String): Double? {
-    val m = Regex("-chapter-(\\d+)(?:-(\\d+))?(?=-|$)").findAll(chapterId).lastOrNull() ?: return null
+    val m = CHAPTER_NUMBER.findAll(chapterId).lastOrNull() ?: return null
     val part = m.groupValues[2]
     return (if (part.isNotEmpty() && part.length <= 2) "${m.groupValues[1]}.$part" else m.groupValues[1]).toDoubleOrNull()
 }
@@ -303,15 +321,20 @@ fun neighbours(chapters: List<Chapter>, id: String): Pair<String?, String?>? {
 private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 private val UNIT_MS = mapOf("minute" to 60_000L, "hour" to 3_600_000L, "day" to 86_400_000L, "week" to 604_800_000L, "month" to 2_592_000_000L, "year" to 31_536_000_000L)
 
+private val CHAPTER_DATE = Regex("^([A-Za-z]+)\\.?\\s+(\\d{1,2}),\\s+(\\d{4})(?:,\\s+(.+))?$")
+private val CHAPTER_TIME = Regex("^(\\d{1,2})(?::(\\d{2}))?\\s*([ap])\\.?m\\.?$")
+private val RELATIVE_TIME = Regex("(\\d+)\\s*(minute|hour|day|week|month|year)s?", RegexOption.IGNORE_CASE)
+
 /** Parses the site's chapter dates ("Nov. 28, 2026, 10:16 p.m.", "May 3, 2026, noon") to epoch ms (0 if unknown). */
 fun chapterTime(date: String, ago: String, now: Long = System.currentTimeMillis()): Long {
-    val m = Regex("^([A-Za-z]+)\\.?\\s+(\\d{1,2}),\\s+(\\d{4})(?:,\\s+(.+))?$").find(date) ?: return relativeTime(ago, now)
+    if (date.isEmpty()) return relativeTime(ago, now)
+    val m = CHAPTER_DATE.find(date) ?: return relativeTime(ago, now)
     val mon = MONTHS.indexOf(m.groupValues[1].take(3).lowercase())
     if (mon < 0) return 0
     var h = 0
     var min = 0
     val t = m.groupValues[4].lowercase()
-    if (t == "noon") h = 12 else Regex("^(\\d{1,2})(?::(\\d{2}))?\\s*([ap])\\.?m\\.?$").find(t)?.let {
+    if (t == "noon") h = 12 else CHAPTER_TIME.find(t)?.let {
         h = it.groupValues[1].toInt() % 12 + if (it.groupValues[3] == "p") 12 else 0
         min = it.groupValues[2].toIntOrNull() ?: 0
     }
@@ -323,7 +346,7 @@ fun chapterTime(date: String, ago: String, now: Long = System.currentTimeMillis(
 
 /** "1 week, 2 days" -> approximate epoch ms (0 if unknown). */
 private fun relativeTime(s: String, now: Long): Long {
-    val ms = Regex("(\\d+)\\s*(minute|hour|day|week|month|year)s?", RegexOption.IGNORE_CASE).findAll(s)
+    val ms = RELATIVE_TIME.findAll(s)
         .sumOf { it.groupValues[1].toLong() * UNIT_MS.getValue(it.groupValues[2].lowercase()) }
     return if (ms > 0) now - ms else 0
 }
@@ -360,10 +383,11 @@ fun avatarUrl(src: String) = if (src.isEmpty() || src.startsWith("http")) src el
 /** Parses `/portal/settings/`. */
 fun parseProfile(html: String): Profile {
     val doc = Jsoup.parse(html)
-    if (doc.selectFirst("input[name=pass]") != null) throw IllegalStateException("Not signed in")
-    return Profile(
+    val profile = Profile(
         Regex("email:\\s*'([^']*)'").find(html)?.groupValues?.get(1) ?: "",
         doc.selectFirst("#commentorNameInput")?.attr("value"),
         avatarUrl(doc.selectFirst("#preview")?.attr("src").orEmpty()),
     )
+    if (profile.email.isBlank() && profile.commentName == null && profile.avatar.isBlank()) throw AccountPageUnavailable()
+    return profile
 }

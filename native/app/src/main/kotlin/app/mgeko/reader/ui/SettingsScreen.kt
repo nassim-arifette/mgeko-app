@@ -118,6 +118,7 @@ private fun Choice(label: String, options: List<Pair<String, String>>, value: St
 fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
     val s by app.prefs.settings.collectAsState()
     val user by app.prefs.user.collectAsState()
+    val expired by app.prefs.sessionExpired.collectAsState()
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -140,7 +141,10 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             "List file saved."
         }
     }
-    var profile by remember { mutableStateOf<app.mgeko.reader.site.Profile?>(null) }
+    var profile by remember(user) { mutableStateOf<app.mgeko.reader.site.Profile?>(null) }
+    val siteLogin = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) run { app.syncAfterSignIn() }
+    }
     var trackNote by rememberSaveable { mutableStateOf("") }
     var unmatched by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -161,7 +165,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
         Group("Account")
         if (user != null) {
             val account by app.profile.collectAsState()
-            LaunchedEffect(user) { runCatching { app.site.profile() }.onSuccess(app::setProfile) }
+            LaunchedEffect(user) { runCatching { app.loadProfile() } }
             val syncing by app.repo.syncing.collectAsState()
             val blocked by app.repo.blocked.collectAsState()
             val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -171,7 +175,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             // Header: picture in the middle over the app gradient, then the names.
             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                 .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFFF4F79), androidx.compose.ui.graphics.Color(0xFF8B5CFF))))
-                .clickable(enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }.padding(vertical = 22.dp), contentAlignment = Alignment.Center) {
+                .clickable(enabled = !busy) { run { profile = app.loadProfile(); "" } }.padding(vertical = 22.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color.White).padding(3.dp)) { Avatar(account?.avatar.orEmpty(), account?.commentName ?: user!!, 84) }
                     Text(account?.commentName ?: user!!, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = androidx.compose.ui.graphics.Color.White, modifier = Modifier.padding(top = 10.dp))
@@ -181,14 +185,14 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             }
             androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
                 Column(Modifier.padding(vertical = 4.dp)) {
-                    Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.site.profile().also(app::setProfile); "" } }
+                    Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.loadProfile(); "" } }
                     Item("Notifications", "Replies and votes on your comments", onClick = onNotifications)
                     Item("Sync bookmarks", syncing?.ifEmpty { "Syncing…" } ?: blocked?.syncMessage ?: "Library follows your mgeko bookmarks", enabled = !busy && syncing == null, onClick = ::syncBookmarks)
                     if (blocked == SiteRestriction.BROWSER_CHECK)
                         Item("Verify on mgeko.cc", "mgeko asks for a security check before the app can load", enabled = !busy, onClick = {
                             verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java))
                         })
-                    Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); app.setProfile(null); "Signed out." } }
+                    Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); "Signed out." } }
                 }
             }
         } else {
@@ -197,15 +201,13 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
             var email by rememberSaveable { mutableStateOf("") }
             var creating by rememberSaveable { mutableStateOf(false) }
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (expired) Text("Your mgeko session expired. Sign in again to sync your bookmarks. Your library is saved on this device.", color = MaterialTheme.colorScheme.primary)
                 OutlinedTextField(name, { name = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username })
                 OutlinedTextField(
                     pass, { pass = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
                 )
                 if (creating) OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                val siteLogin = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-                    if (r.resultCode == Activity.RESULT_OK) run { "Signed in. ${app.repo.importBookmarks()} series added from your bookmarks." }
-                }
                 if (creating) Button(enabled = !busy && name.isNotBlank() && email.isNotBlank() && pass.isNotEmpty(), onClick = {
                     run {
                         val (session, message) = app.site.signup(name.trim(), email.trim(), pass)
@@ -221,7 +223,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                         if (!session.loggedIn) throw IllegalStateException("Wrong username or password.")
                         app.prefs.setUser(session.user ?: name.trim())
                         pass = ""
-                        "Signed in. ${app.repo.importBookmarks()} series added from your bookmarks."
+                        app.syncAfterSignIn()
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Sign in") }
                 if (!creating) OutlinedButton(enabled = !busy, onClick = { siteLogin.launch(Intent(app, SiteLoginActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("Use a saved password") }
@@ -268,7 +270,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                             if (p.commentName != null && display.trim() != p.commentName && display.isNotBlank()) app.site.changeCommentName(display.trim())
                             if (mail.trim() != p.email || newPass.isNotEmpty()) app.site.updateAccount(mail.trim(), newPass)
                             profile = null
-                            runCatching { app.site.profile() }.onSuccess(app::setProfile)
+                            runCatching { app.loadProfile() }
                             "Profile saved."
                         }
                     }) { Text("Save") }

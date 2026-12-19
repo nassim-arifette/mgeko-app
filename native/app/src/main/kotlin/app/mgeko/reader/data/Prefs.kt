@@ -6,8 +6,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.mgeko.reader.site.SessionExpired
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,8 +42,13 @@ data class Settings(
     val pagedZoom: Float = 1f,
 )
 
-class Prefs(context: Context, scope: CoroutineScope) {
-    private val store = context.applicationContext.store
+class Prefs internal constructor(
+    private val store: DataStore<Preferences>,
+    scope: CoroutineScope,
+    private val clearProfile: () -> Unit,
+) {
+    constructor(context: Context, scope: CoroutineScope, clearProfile: () -> Unit) :
+        this(context.applicationContext.store, scope, clearProfile)
 
     private object K {
         val safeMode = booleanPreferencesKey("safeMode")
@@ -56,6 +63,8 @@ class Prefs(context: Context, scope: CoroutineScope) {
         val readerZoom = floatPreferencesKey("readerZoom")
         val pagedZoom = floatPreferencesKey("pagedZoom")
         val user = stringPreferencesKey("user")
+        val sessionVersion = longPreferencesKey("sessionVersion")
+        val sessionExpired = booleanPreferencesKey("sessionExpired")
         val recent = stringPreferencesKey("recentSearches")
     }
 
@@ -70,12 +79,15 @@ class Prefs(context: Context, scope: CoroutineScope) {
         )
     }
 
-    /** Loaded synchronously once so the first frame already has the right theme. */
+    /** Load the account before the first automatic sync, along with the theme. */
+    private val initial = runBlocking { store.data.first() }
     val settings: StateFlow<Settings> = store.data.map { it.settings() }
-        .stateIn(scope, SharingStarted.Eagerly, runBlocking { store.data.first().settings() })
+        .stateIn(scope, SharingStarted.Eagerly, initial.settings())
 
     /** Name of the signed-in account, or null. */
-    val user: StateFlow<String?> = store.data.map { it[K.user] }.stateIn(scope, SharingStarted.Eagerly, null)
+    val user: StateFlow<String?> = store.data.map { it[K.user] }.stateIn(scope, SharingStarted.Eagerly, initial[K.user])
+    val sessionExpired = store.data.map { it[K.sessionExpired] == true }
+        .stateIn(scope, SharingStarted.Eagerly, initial[K.sessionExpired] == true)
 
     val recentSearches: StateFlow<List<String>> = store.data.map { it[K.recent]?.split('\n')?.filter(String::isNotEmpty).orEmpty() }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -98,7 +110,33 @@ class Prefs(context: Context, scope: CoroutineScope) {
     }
 
     suspend fun setUser(name: String?) {
-        store.edit { if (name == null) it.remove(K.user) else it[K.user] = name }
+        store.edit {
+            if (name == null) it.remove(K.user) else it[K.user] = name
+            it.remove(K.sessionExpired)
+            it[K.sessionVersion] = (it[K.sessionVersion] ?: 0L) + 1
+        }
+        if (name == null) clearProfile()
+    }
+
+    internal suspend fun sessionVersion(): Long = store.data.first()[K.sessionVersion] ?: 0L
+    internal suspend fun signedIn(): Boolean = store.data.first()[K.user] != null
+
+    suspend fun <T> withSession(request: suspend () -> T): T {
+        val before = store.data.first()
+        if (before[K.user] == null) throw SessionExpired()
+        try {
+            return request()
+        } catch (e: SessionExpired) {
+            // A late response must not invalidate a newer login, even for the same username.
+            store.edit {
+                if (it[K.user] != null && it[K.sessionVersion] == before[K.sessionVersion]) {
+                    it.remove(K.user)
+                    it[K.sessionExpired] = true
+                    clearProfile()
+                }
+            }
+            throw e
+        }
     }
 
     suspend fun pushRecentSearch(q: String) {
