@@ -145,7 +145,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
 
     data class SyncResult(val added: Int = 0, val problem: String? = null)
 
-    suspend fun sync(onError: (String, Throwable) -> Unit): SyncResult {
+    suspend fun sync(onImported: (SyncResult) -> Unit = {}, onError: (String, Throwable) -> Unit): SyncResult {
         try {
             syncing.value = ""
             val bookmarks = if (!prefs.signedIn()) null else try {
@@ -159,7 +159,11 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                 onError("bookmarks.import", e)
                 return SyncResult(problem = failure(e, "Account sync failed"))
             }
-            if (bookmarks != null) flushPendingViewed(onError)
+            if (bookmarks != null) {
+                blocked.compareAndSet(SiteRestriction.ACCOUNT_PAGE, null)
+                onImported(SyncResult(bookmarks.added))
+                flushPendingViewed(onError)
+            }
             val failed = refreshLibrary(bookmarks?.covered.orEmpty()) { done, total ->
                 syncing.value = "Checking new chapters · $done / $total"
             }

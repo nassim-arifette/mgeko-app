@@ -12,6 +12,23 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LibrarySyncTest {
+    @Test fun signInFinishesBeforeALocalSeriesFails() = runBlocking {
+        val pending = CompletableDeferred<String>()
+        val sync = LibrarySync<String>(this) { onImported ->
+            onImported("638 added")
+            pending.await()
+        }
+        val full = async(start = CoroutineStart.UNDISPATCHED) { sync.run() }
+        assertEquals("638 added", kotlinx.coroutines.withTimeout(2000) { sync.run(bookmarksOnly = true) })
+        pending.complete("Page not found")
+        assertEquals("Page not found", full.await())
+    }
+
+    @Test fun failedBookmarkImportAlsoReachesSignIn() = runBlocking {
+        val sync = LibrarySync<String>(this) { "Access denied" }
+        assertEquals("Access denied", sync.run(bookmarksOnly = true))
+    }
+
     @Test fun signInReplacesPublicScanAndSharesImportWithLibrary() = runBlocking {
         var version = 0L
         var calls = 0

@@ -78,8 +78,8 @@ class App : Application(), SingletonImageLoader.Factory {
     val trackerSync by lazy { app.mgeko.reader.data.TrackerSync(db, site, client, java.io.File(filesDir, "tracker-sync.json")) }
     val trackers by lazy { app.mgeko.reader.data.Trackers(db, site, client, java.io.File(filesDir, "tracker-links.json")) }
     val repo by lazy { app.mgeko.reader.data.Repo(db, site, prefs) }
-    private val librarySync = LibrarySync(scope, { prefs.sessionVersion() }) {
-        repo.sync { where, e -> log.add(where, e) }.also { result ->
+    private val librarySync = LibrarySync<app.mgeko.reader.data.Repo.SyncResult>(scope, { prefs.sessionVersion() }) { onImported ->
+        repo.sync(onImported) { where, e -> log.add(where, e) }.also { result ->
             if (result.problem == null) libraryRefreshedAt = System.currentTimeMillis()
         }
     }
@@ -87,7 +87,7 @@ class App : Application(), SingletonImageLoader.Factory {
     suspend fun syncLibrary(): String? = librarySync.run().problem
 
     suspend fun syncAfterSignIn(): String {
-        val result = librarySync.run()
+        val result = librarySync.run(bookmarksOnly = true)
         return result.problem ?: "Signed in. ${result.added} series added from your bookmarks."
     }
 
