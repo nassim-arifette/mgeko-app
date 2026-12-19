@@ -85,7 +85,7 @@ class ChapterCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         return try {
             val bookmarks = try {
                 // Also writes them to the library, which is then up to date the next time the app is opened.
-                app.repo.bookmarksIntoLibrary()
+                if (app.prefs.user.value != null) app.repo.bookmarksIntoLibrary() else emptyList()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: IllegalStateException) {

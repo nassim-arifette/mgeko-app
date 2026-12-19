@@ -29,6 +29,7 @@ import kotlin.coroutines.resumeWithException
 enum class SiteRestriction(val syncMessage: String) {
     BROWSER_CHECK("Sync paused. mgeko's security check is blocking the app."),
     FORBIDDEN("Sync paused. mgeko denied access (403)."),
+    ACCOUNT_PAGE("Sync paused. mgeko did not return your bookmarks. Try again later."),
 }
 
 class HttpError(val status: Int, url: String, val challenge: Boolean = false) : IOException(

@@ -381,6 +381,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
 @Composable
 fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = {}) {
     val user by app.prefs.user.collectAsState()
+    val expired by app.prefs.sessionExpired.collectAsState()
     val entries by app.db.library().watch().collectAsState(emptyList())
     val read by app.db.read().watchLatestRead().collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
@@ -411,7 +412,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
         }
     }
     // Opening the tab checks for new chapters, unless that was done in the last minute.
-    LaunchedEffect(Unit) { if (app.repo.blocked.value == null && System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
+    LaunchedEffect(Unit) { if (!expired && app.repo.blocked.value == null && System.currentTimeMillis() - app.libraryRefreshedAt > 60_000L) refresh() }
     PullToRefreshBox(pulled && refreshing, { pulled = true; refresh() }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -422,13 +423,18 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                 if (refreshing) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                 else IconButton(refresh) { Icon(Icons.Outlined.Refresh, "Check for new chapters") }
             }
-            if (entries.isEmpty() && blocked == null) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!expired && entries.isEmpty() && blocked == null) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !refreshing, onClick = { if (user == null) onSettings() else refresh() }) {
                     Text(if (refreshing) "Syncing…" else if (user == null) "Sign in to import bookmarks" else "Import bookmarks")
                 }
             }
             val restriction = blocked
-            if (restriction == SiteRestriction.BROWSER_CHECK && !refreshing) {
+            if (expired) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your mgeko session expired. Bookmark sync is paused.", Modifier.weight(1f), fontSize = 13.sp)
+                    TextButton(onSettings) { Text("Sign in") }
+                }
+            } else if (restriction == SiteRestriction.BROWSER_CHECK && !refreshing) {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val verify = androidx.activity.compose.rememberLauncherForActivityResult(
                     androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),

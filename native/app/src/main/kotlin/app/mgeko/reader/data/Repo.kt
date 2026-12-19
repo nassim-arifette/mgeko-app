@@ -6,6 +6,8 @@ import app.mgeko.reader.site.HttpError
 import app.mgeko.reader.site.SiteRestriction
 import app.mgeko.reader.site.MangaDetail
 import app.mgeko.reader.site.SiteApi
+import app.mgeko.reader.site.SessionExpired
+import app.mgeko.reader.site.AccountPageUnavailable
 import app.mgeko.reader.site.chapterLabel
 import app.mgeko.reader.site.chapterTime
 
@@ -102,7 +104,9 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
         val remote = kotlinx.coroutines.coroutineScope {
             val writer = launch { for (cards in arrived) write(cards) }
             try {
-                site.remoteBookmarks(onProgress, { onPage(it); arrived.trySend(it) }, if (gentle) 2 else 12)
+                prefs.withSession {
+                    site.remoteBookmarks(onProgress, { onPage(it); arrived.trySend(it) }, if (gentle) 2 else 12)
+                }
             } catch (e: Throwable) {
                 writer.cancel()
                 throw e
@@ -121,7 +125,9 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     /** The account's bookmark cards, after the library was brought in step with them. For the background check. */
     suspend fun bookmarksIntoLibrary(): List<MangaCard> = syncBookmarks().remote
 
-    suspend fun importBookmarks(): Int = syncBookmarks().added
+    suspend fun importBookmarks(): Int = syncBookmarks().added.also {
+        blocked.compareAndSet(SiteRestriction.ACCOUNT_PAGE, null)
+    }
 
     /** What the library check is doing ("12 / 80"), null when idle. */
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -133,6 +139,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
      * pages arrive. Called through LibrarySync. Returns a short message when something went wrong, null otherwise.
      */
     suspend fun sync(onError: (String, Throwable) -> Unit): String? {
+        if (prefs.sessionExpired.value) return SessionExpired().message
         try {
             syncing.value = ""
             var problem: String? = null
@@ -235,7 +242,7 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                         ratingJob.cancel()
                         throw e
                     } catch (e: Exception) {
-                        onError("bookmarks.import", e)
+                        if (e !is SessionExpired) onError("bookmarks.import", e)
                         // No network or Cloudflare 403: the series pages would fail the same way, one by one.
                         if (e is java.io.IOException) {
                             stopRatings.set(true)
@@ -248,6 +255,12 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                             } else {
                                 problem = if (e is HttpError) e.message else "Offline: library not refreshed"
                             }
+                        } else if (e is AccountPageUnavailable) {
+                            blocked.value = SiteRestriction.ACCOUNT_PAGE
+                            problem = SiteRestriction.ACCOUNT_PAGE.syncMessage
+                        } else if (e is SessionExpired) {
+                            blocked.compareAndSet(SiteRestriction.ACCOUNT_PAGE, null)
+                            problem = e.message
                         } else {
                             problem = "Account sync failed"
                         }

@@ -360,10 +360,11 @@ fun avatarUrl(src: String) = if (src.isEmpty() || src.startsWith("http")) src el
 /** Parses `/portal/settings/`. */
 fun parseProfile(html: String): Profile {
     val doc = Jsoup.parse(html)
-    if (doc.selectFirst("input[name=pass]") != null) throw IllegalStateException("Not signed in")
-    return Profile(
+    val profile = Profile(
         Regex("email:\\s*'([^']*)'").find(html)?.groupValues?.get(1) ?: "",
         doc.selectFirst("#commentorNameInput")?.attr("value"),
         avatarUrl(doc.selectFirst("#preview")?.attr("src").orEmpty()),
     )
+    if (profile.email.isBlank() && profile.commentName == null && profile.avatar.isBlank()) throw AccountPageUnavailable()
+    return profile
 }

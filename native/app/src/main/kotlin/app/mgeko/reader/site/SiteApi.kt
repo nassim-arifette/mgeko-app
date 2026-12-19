@@ -16,15 +16,19 @@ import kotlinx.coroutines.sync.withPermit
 
 data class Session(val loggedIn: Boolean, val user: String?)
 
+class SessionExpired : IllegalStateException("Your mgeko session expired. Sign in again in Settings.")
+class AccountPageUnavailable : IllegalStateException("mgeko did not return the requested account page. Try again later.")
+
 /** One page of `/portal/bookmark/`: its series and the highest page number it links to. */
 fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
-    if (html.contains("name=\"pass\"") || html.contains("name='pass'")) throw IllegalStateException("Not signed in")
     // Parse only the bookmark list and pagination when present, skipping the site chrome.
     val cut = html.indexOf("id=\"_libnovels\"").let { if (it > 0) html.lastIndexOf('<', it) else -1 }
     val doc = Jsoup.parse(if (cut > 0) html.substring(cut) else html)
+    // Login forms can appear in the header. Never sync recommendations from an unrelated page.
+    val list = doc.getElementById("_libnovels") ?: throw AccountPageUnavailable()
     val lastPage = doc.select(".pagination a[href*=page=]").mapNotNull { Regex("page=(\\d+)").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
     val out = LinkedHashMap<String, MangaCard>()
-    for (a in (doc.selectFirst("#_libnovels") ?: doc).select("a[href*=/manga/]")) {
+    for (a in list.select("a[href*=/manga/]")) {
         val slug = mangaSlugFromHref(a.attr("href")) ?: continue
         if (slug in out) continue
         val img = a.selectFirst("img") ?: a.closest("li")?.selectFirst("img")
@@ -45,7 +49,7 @@ fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
 }
 
 class SiteApi(private val http: Http) {
-    @Serializable private data class UserCheck(val logged_in: Boolean = false, val user: String? = null)
+    @Serializable private data class UserCheck(val logged_in: Boolean, val user: String? = null)
 
     private fun obj(text: String): JsonObject? = runCatching { SiteJson.decodeFromString<JsonObject>(text) }.getOrNull()
     private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
@@ -109,10 +113,30 @@ class SiteApi(private val http: Http) {
 
     // ---- Account ----
 
-    suspend fun session(): Session = runCatching {
-        val d = SiteJson.decodeFromString<UserCheck>(http.getText("/usercheck/", fresh = true))
-        Session(d.logged_in, if (d.logged_in) d.user else null)
-    }.getOrDefault(Session(false, null))
+    suspend fun session(): Session {
+        val body = try {
+            http.getText("/usercheck/", fresh = true, cacheable = false)
+        } catch (e: HttpError) {
+            if (e.status == 401 && !e.challenge) return Session(false, null)
+            throw e
+        }
+        val d = try {
+            SiteJson.decodeFromString<UserCheck>(body)
+        } catch (_: kotlinx.serialization.SerializationException) {
+            throw AccountPageUnavailable()
+        }
+        return Session(d.logged_in, if (d.logged_in) d.user else null)
+    }
+
+    private suspend fun <T> accountPage(load: suspend () -> T): T = try {
+        load()
+    } catch (e: AccountPageUnavailable) {
+        if (!session().loggedIn) throw SessionExpired()
+        throw e
+    } catch (e: HttpError) {
+        if (e.status == 401 && !e.challenge) throw SessionExpired()
+        throw e
+    }
 
     private suspend fun formToken(path: String): String =
         Jsoup.parse(http.getText(path, fresh = true)).selectFirst("input[name=csrfmiddlewaretoken]")?.attr("value").orEmpty()
@@ -131,7 +155,9 @@ class SiteApi(private val http: Http) {
     }
 
     /** Email and comment display name from `/portal/settings/`; the name is null when the account has never commented. */
-    suspend fun profile(): Profile = parseProfile(http.getText("/portal/settings/", fresh = true))
+    suspend fun profile(): Profile = accountPage {
+        parseProfile(http.getText("/portal/settings/", fresh = true, cacheable = false))
+    }
 
     /** Changes the account email and/or password (empty password = unchanged). Returns the saved email. */
     suspend fun updateAccount(email: String, password: String): String {
@@ -177,7 +203,7 @@ class SiteApi(private val http: Http) {
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         onPage: (List<MangaCard>) -> Unit = {},
         parallel: Int = 12,
-    ): List<MangaCard> {
+    ): List<MangaCard> = accountPage {
         suspend fun page(n: Int): Pair<List<MangaCard>, Int> {
             val html = http.getText("/portal/bookmark/?page=$n", fresh = true, cacheable = false)
             return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { parseBookmarksPage(html) }
@@ -202,6 +228,6 @@ class SiteApi(private val http: Http) {
         val out = LinkedHashMap<String, MangaCard>(first.size + rest.sumOf { it.size })
         for (m in first) out.putIfAbsent(m.slug, m)
         for (p in rest) for (m in p) out.putIfAbsent(m.slug, m)
-        return out.values.toList()
+        out.values.toList()
     }
 }

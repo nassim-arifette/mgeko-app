@@ -9,6 +9,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import app.mgeko.reader.site.AccountPageUnavailable
 import app.mgeko.reader.site.SITE
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -48,8 +49,14 @@ class SiteLoginActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         app.cookies.importHeader(SITE.toHttpUrl(), header)
                         app.cookies.importCheck(SITE.toHttpUrl(), header)
-                        val session = app.site.session()
-                        if (!session.loggedIn) return@launch
+                        val session = try {
+                            app.site.session()
+                        } catch (_: java.io.IOException) {
+                            return@launch
+                        } catch (_: AccountPageUnavailable) {
+                            return@launch
+                        }
+                        if (!session.loggedIn || session.user.isNullOrBlank()) return@launch
                         app.prefs.setUser(session.user)
                         setResult(RESULT_OK)
                         finish()
