@@ -236,6 +236,21 @@ class SiteApi(private val http: Http) {
         return obj(text)?.str("action") == "success"
     }
 
+    suspend fun openShelf(slug: String?): ShelfEdit = accountPage {
+        val html = http.getText("/portal/bookmark/", fresh = true, cacheable = false)
+        withContext(Dispatchers.Default) { parseShelfEdit(html, slug) }
+    }
+
+    suspend fun saveShelf(original: ShelfEdit, draft: ShelfEdit, slug: String?) = accountPage {
+        // Never send a full replacement based on another account or an outdated revision.
+        if (openShelf(slug) != original) throw ShelfConflict()
+        val (status, response) = http.postJson(SHELF_SAVE, draft.payload())
+        if (status == 409) throw ShelfConflict()
+        if (status == 401) throw SessionExpired()
+        if (status !in 200..299) throw HttpError(status, SHELF_SAVE)
+        if (obj(response)?.str("revision")?.toLongOrNull() == null) throw AccountPageUnavailable()
+    }
+
     /** Series bookmarked on the site account (all pages). */
     suspend fun remoteBookmarks(
         onProgress: (Int, Int) -> Unit = { _, _ -> },

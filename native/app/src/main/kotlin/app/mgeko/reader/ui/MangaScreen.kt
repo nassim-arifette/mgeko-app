@@ -90,6 +90,8 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
     var state by remember(slug) { mutableStateOf<Load<MangaDetail>>(Load.Busy) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
+    val accountUser by app.prefs.user.collectAsState()
+    var editBookmark by remember(slug, accountUser) { mutableStateOf(false) }
     val favorite by app.db.library().watchIsFavorite(slug).collectAsState(false)
     val read by app.db.read().watch(slug).collectAsState(emptyList())
     val last by app.db.history().watchFor(slug).collectAsState(null)
@@ -131,6 +133,7 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
         confirmButton = { TextButton({ rating = false }) { Text("Cancel") } },
     )
     LoadBox(state, { state = Load.Busy; attempt++ }) { d ->
+        if (editBookmark) BookmarkEditor(app, slug, d.title) { editBookmark = false }
         val readIds = remember(read) { read.toHashSet() }
         val saved = remember(downloads) { downloads.associateBy { it.chapterId } }
         var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -233,6 +236,9 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                     FilledTonalIconButton({ downloadMenu = true }) { Icon(Icons.Outlined.FileDownload, "Download") }
                     FilledTonalIconButton({ tracking = true }) { Icon(Icons.Outlined.Link, "Tracking") }
                 }
+            }
+            if (favorite && accountUser != null) item {
+                TextButton({ editBookmark = true }, Modifier.padding(horizontal = 10.dp)) { Text("Edit status & collections") }
             }
             if (d.genres.isNotEmpty()) item {
                 FlowRow(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

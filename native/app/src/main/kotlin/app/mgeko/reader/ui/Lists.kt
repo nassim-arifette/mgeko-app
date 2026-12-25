@@ -59,6 +59,8 @@ import app.mgeko.reader.R
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.height
@@ -72,6 +74,7 @@ import app.mgeko.reader.site.MangaCard
 import app.mgeko.reader.site.SiteJson
 import app.mgeko.reader.site.tagValue
 import app.mgeko.reader.site.enrichUpdates
+import app.mgeko.reader.site.readingStatuses
 import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -452,6 +455,10 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
     val layoutPrefs = remember(app) { app.getSharedPreferences("library-layout", android.content.Context.MODE_PRIVATE) }
     var listMode by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("list", false)) }
     var sortMenu by remember { mutableStateOf(false) }
+    var editing by remember(user) { mutableStateOf<app.mgeko.reader.data.LibraryEntry?>(null) }
+    var collections by remember(user) { mutableStateOf(false) }
+    if (collections) BookmarkEditor(app, null, "Collections") { collections = false }
+    editing?.let { book -> BookmarkEditor(app, book.slug, book.title) { editing = null } }
     val synced by app.repo.shelf.collectAsState()
     val shelf = if (user == null) emptyMap() else synced
     val folders = remember(shelf) { shelf.values.flatMap { it.folders }.distinct() }
@@ -495,6 +502,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
                 )
                 if (refreshing) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                 else IconButton(refresh) { Icon(Icons.Outlined.Refresh, "Check for new chapters") }
+                if (user != null) IconButton({ collections = true }) { Icon(Icons.Outlined.FolderOpen, "Manage collections") }
             }
             if (!expired && entries.isEmpty() && blocked == null) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !refreshing, onClick = { if (user == null) onSettings() else refresh() }) {
@@ -555,7 +563,7 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
                             }
                         }
                         if (shelf.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("All", "Reading", "Plan to read", "On hold", "Completed", "Dropped")) { status ->
+                            items(listOf("All") + readingStatuses) { status ->
                                 FilterChip(group == status, { group = status }, { Text(if (status == "All") "Any status" else status) })
                             }
                         }
@@ -574,8 +582,18 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
                     val sub = listOfNotNull(e.latestChapter, e.latestAt?.let(::timeAgo)).joinToString(" · ")
                     val isNew = e.latestId != null && e.latestId !in readIds
                     val book = shelf[e.slug]
-                    if (listMode) LibraryBook(e, last[e.slug], book, isNew, e.slug in offline, { onManga(e.slug) }, onRead)
-                    else MangaTile(e.title, e.cover, sub, book?.unread?.takeIf { it > 0 }?.let { "$it unread" } ?: if (isNew) "New" else null, e.rating) { onManga(e.slug) }
+                    Box {
+                        if (listMode) LibraryBook(e, last[e.slug], book, isNew, e.slug in offline, { onManga(e.slug) }, onRead)
+                        else MangaTile(e.title, e.cover, sub, book?.unread?.takeIf { it > 0 }?.let { "$it unread" } ?: if (isNew) "New" else null, e.rating) { onManga(e.slug) }
+                        if (user != null && e.remote == true) {
+                            IconButton({ editing = e }, Modifier.align(if (listMode) Alignment.TopStart else Alignment.TopEnd)) {
+                                Icon(Icons.Outlined.Edit, "Edit bookmark for ${e.title}",
+                                    Modifier.background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .8f),
+                                        androidx.compose.foundation.shape.CircleShape).padding(7.dp).size(16.dp),
+                                    tint = androidx.compose.ui.graphics.Color.White)
+                            }
+                        }
+                    }
                 }
                 if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(if (entries.isEmpty()) "Series you bookmark appear here." else "No series match.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

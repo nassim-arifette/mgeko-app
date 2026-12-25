@@ -56,6 +56,28 @@ class AccountSessionTest {
         return Http(client, PersistentCookieJar(temp.newFile()), cache)
     }
 
+    @Test fun shelfRejectsStaleEditsAndDoesNotRetryConflicts() = runBlocking {
+        var revision = 2
+        var posts = 0
+        val api = site { path ->
+            when (path) {
+                "/portal/bookmark/" -> 200 to """<main id="shelf" data-save="/portal/panel/shelf/save/"></main>
+                    <script id="shelf-data" type="application/json">
+                    {"revision":$revision,"owner":1,"folders":[],"updates":{},"prefs":{},"books":[]}</script>"""
+                SHELF_SAVE -> { posts++; 409 to "{}" }
+                else -> error("Unexpected endpoint")
+            }
+        }
+        val original = api.openShelf(null)
+        val change = original.rename(null, "New")
+        revision = 3
+        assertTrue(runCatching { api.saveShelf(original, change, null) }.exceptionOrNull() is ShelfConflict)
+        assertEquals(0, posts)
+        revision = 2
+        assertTrue(runCatching { api.saveShelf(original, change, null) }.exceptionOrNull() is ShelfConflict)
+        assertEquals(1, posts)
+    }
+
     @Test fun firstCommentVoteAndProfileWithSimulatedServer() = runBlocking {
         var eligible = false
         val client = http { path ->

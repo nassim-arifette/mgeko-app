@@ -1,6 +1,9 @@
 package app.mgeko.reader.data
 
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import app.mgeko.reader.site.ShelfEdit
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import app.mgeko.reader.site.MangaCard
@@ -59,7 +62,23 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
 
     val shelf = kotlinx.coroutines.flow.MutableStateFlow<Map<String, app.mgeko.reader.site.ShelfProgress>>(emptyMap())
 
-    private suspend fun syncBookmarks(onProgress: (Int, Int) -> Unit = { _, _ -> }): Synced {
+    private val shelfLock = Mutex()
+
+    suspend fun saveShelf(slug: String?, original: ShelfEdit, draft: ShelfEdit) = shelfLock.withLock {
+        val version = prefs.sessionVersion()
+        prefs.withSession {
+            site.saveShelf(original, draft, slug)
+            if (version != prefs.sessionVersion()) throw SessionExpired()
+            val cards = site.remoteBookmarks()
+            if (version != prefs.sessionVersion()) throw SessionExpired()
+            shelf.value = cards.mapNotNull { card -> card.progress?.let { card.slug to it } }.toMap()
+        }
+    }
+
+    private suspend fun syncBookmarks(onProgress: (Int, Int) -> Unit = { _, _ -> }): Synced =
+        shelfLock.withLock { importBookmarks(onProgress) }
+
+    private suspend fun importBookmarks(onProgress: (Int, Int) -> Unit): Synced {
         val session = prefs.sessionVersion()
         val have = db.library().all().associateByTo(HashMap()) { it.slug }
         val known = have.keys.toHashSet()

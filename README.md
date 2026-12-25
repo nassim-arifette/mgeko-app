@@ -30,7 +30,8 @@ Mgeko is an unofficial app. I built it for my own use, and the people who run mg
 - Pick up where you stopped. The app remembers the page, and if you read on the website too it continues after the furthest chapter.
 - Keep a library of the series you follow. It follows the bookmarks of your mgeko.cc account and marks the series that have a new chapter.
 - Switch between grid and list views. In list view, resume a chapter on the saved page. Filter by site bookmarks, new chapters, reading history, offline availability or latest chapter read.
-- Open Settings to see chapters marked read, series, offline chapters and your three most-read titles in the library and history. Device totals include imports and synced records. Signed in, you can also view the Mgeko reading totals, most-read titles and achievements. The library imports reading statuses, collections and unread counts from the Mgeko reader panel.
+- Tap your avatar for your Mgeko reading totals, most-read titles and achievements. Device shows local stats including imports and synced records. Settings contains account controls and preferences.
+- Tap the pencil on a library bookmark to change its reading status and collections. Use the folder icon to create, rename or delete collections. Save writes your edits to Mgeko. If your lists changed elsewhere, reload and review them before saving again.
 - Get a phone notification when a series in your library has a new chapter.
 - Download chapters and read them without a connection.
 - Search the catalogue and filter it by genre, tag, type, status or number of chapters.

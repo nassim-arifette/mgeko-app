@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import app.mgeko.reader.data.TrackerSync
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -161,8 +162,15 @@ fun SettingsScreen(app: App, onManga: (String) -> Unit, onNotifications: () -> U
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        Group("Account")
+    var tab by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(expired) { if (expired) tab = 0 }
+    val scroll = listOf(rememberScrollState(), rememberScrollState(), rememberScrollState())
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        ProfileTabs(tab, user != null) { tab = it }
+        Column(Modifier.widthIn(max = 760.dp).fillMaxSize().verticalScroll(scroll[tab]).padding(bottom = 24.dp)) {
+        if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+        if (tab == 1) DeviceStats(app, onManga)
+        if (tab != 1) {
         if (user != null) {
             val account by app.profile.collectAsState()
             LaunchedEffect(user) { runCatching { app.loadProfile() } }
@@ -172,30 +180,29 @@ fun SettingsScreen(app: App, onManga: (String) -> Unit, onNotifications: () -> U
             val verify = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
                 if (it.resultCode == android.app.Activity.RESULT_OK) syncBookmarks()
             }
-            // Header: picture in the middle over the app gradient, then the names.
-            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFFF4F79), androidx.compose.ui.graphics.Color(0xFF8B5CFF))))
-                .clickable(enabled = !busy) { run { profile = app.loadProfile(); "" } }.padding(vertical = 22.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color.White).padding(3.dp)) { Avatar(account?.avatar.orEmpty(), account?.commentName ?: user!!, 84) }
-                    Text(account?.commentName ?: user!!, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = androidx.compose.ui.graphics.Color.White, modifier = Modifier.padding(top = 10.dp))
-                    val under = listOfNotNull(user!!.takeIf { account?.commentName != null && account?.commentName != user }, account?.email?.takeIf { it.isNotEmpty() && it != user })
-                    if (under.isNotEmpty()) Text(under.joinToString(" · "), fontSize = 13.sp, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp))
-                }
-            }
+            val edit = { run { profile = app.loadProfile(); "" } }
+            if (tab == 0) {
+                ReaderProfile(app, user!!, account, !busy, edit, onNotifications, onManga)
+            } else {
+            Group("Account")
             androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
                 Column(Modifier.padding(vertical = 4.dp)) {
-                    Item("Edit profile", "Picture, comment name, email, password", enabled = !busy) { run { profile = app.loadProfile(); "" } }
+                    Item("Edit profile", "Picture, comment name, email, password", enabled = !busy, onClick = edit)
                     Item("Notifications", "Replies and votes on your comments", onClick = onNotifications)
                     Item("Sync bookmarks", syncing?.ifEmpty { "Syncing…" } ?: blocked?.syncMessage ?: "Library follows your mgeko bookmarks", enabled = !busy && syncing == null, onClick = ::syncBookmarks)
                     if (blocked == SiteRestriction.BROWSER_CHECK)
                         Item("Verify on mgeko.cc", "mgeko asks for a security check before the app can load", enabled = !busy, onClick = {
                             verify.launch(android.content.Intent(ctx, SiteVerifyActivity::class.java))
                         })
-                    Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); "Signed out." } }
+                    Item("Sign out", danger = true, enabled = !busy) { run { app.site.logout(); app.prefs.setUser(null); tab = 0; "Signed out." } }
                 }
             }
-        } else {
+            }
+            if (tab == 0 && (blocked != null || syncing != null)) {
+                Item("Bookmark sync", blocked?.syncMessage ?: syncing, onClick = { tab = 2 })
+            }
+        } else if (tab == 0) {
+            GuestHeader()
             var name by rememberSaveable { mutableStateOf("") }
             var pass by rememberSaveable { mutableStateOf("") }
             var email by rememberSaveable { mutableStateOf("") }
@@ -230,7 +237,7 @@ fun SettingsScreen(app: App, onManga: (String) -> Unit, onNotifications: () -> U
                 TextButton(onClick = { creating = !creating }) { Text(if (creating) "I have an account" else "Create an account") }
             }
         }
-        ProfileStats(app, user != null, onManga)
+        }
         profile?.let { p ->
             var mail by remember(p) { mutableStateOf(p.email) }
             var display by remember(p) { mutableStateOf(p.commentName ?: "") }
@@ -279,8 +286,7 @@ fun SettingsScreen(app: App, onManga: (String) -> Unit, onNotifications: () -> U
                 dismissButton = { TextButton(onClick = { profile = null }) { Text("Cancel") } },
             )
         }
-        if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-
+        if (tab == 2) {
         Panel("App") {
         Choice("Theme", listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> set { it.copy(theme = v) } }
         Toggle("Hide mature series", s.safeMode) { v -> set { it.copy(safeMode = v) } }
@@ -370,6 +376,8 @@ fun SettingsScreen(app: App, onManga: (String) -> Unit, onNotifications: () -> U
             TrackerAccounts(app, busy, ::run, unmatched.map { Triple(it.first, it.second, FILE) }) { slug -> unmatched = unmatched.filter { it.first != slug } }
         }
         }
+    }
+    }
     }
 }
 
