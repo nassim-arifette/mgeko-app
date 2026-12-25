@@ -434,7 +434,7 @@ fun BrowseScreen(app: App, onManga: (String) -> Unit) {
 }
 
 @Composable
-fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = {}) {
+fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, String) -> Unit, onSettings: () -> Unit = {}) {
     val user by app.prefs.user.collectAsState()
     val expired by app.prefs.sessionExpired.collectAsState()
     val entries by remember(app) { app.db.library().watch() }.collectAsState(emptyList())
@@ -443,16 +443,24 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
     val context = androidx.compose.ui.platform.LocalContext.current
     val toast = { text: String -> android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show() }
     val readIds = remember(read) { read.toHashSet() }
+    val history by remember(app) { app.db.history().watch() }.collectAsState(emptyList())
+    val last = remember(history) { history.associateBy { it.slug } }
+    val downloads by remember(app) { app.db.read().watchOfflineSeries() }.collectAsState(emptyList())
+    val offline = remember(downloads) { downloads.toHashSet() }
     var sort by rememberSaveable { mutableStateOf("unread") }
-    val shown = remember(entries, query, readIds, sort) {
-        entries.filter { it.title.contains(query.trim(), ignoreCase = true) }.sortedWith(
-            when (sort) {
-                "az" -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-                "added" -> compareByDescending { it.addedAt }
-                "updated" -> compareByDescending { it.latestAt ?: 0L }
-                else -> compareByDescending<app.mgeko.reader.data.LibraryEntry> { it.latestId != null && it.latestId !in readIds }.thenByDescending { it.latestAt ?: 0L }
-            },
-        )
+    var filter by rememberSaveable { mutableStateOf("All") }
+    val layoutPrefs = remember(app) { app.getSharedPreferences("library-layout", android.content.Context.MODE_PRIVATE) }
+    var listMode by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("list", false)) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val sorts = mapOf("unread" to "Unread first", "recent" to "Last read", "updated" to "Updated", "added" to "Added", "az" to "A–Z")
+    val grid = rememberLazyGridState()
+    var resetScroll by remember { mutableStateOf(false) }
+    LaunchedEffect(query, sort, filter, listMode) {
+        if (resetScroll) grid.scrollToItem(0)
+        resetScroll = true
+    }
+    val shown = remember(entries, query, readIds, sort, filter, last, offline) {
+        librarySelection(entries, query, readIds, sort, filter, last, offline)
     }
     val progress by app.repo.syncing.collectAsState()
     val blocked by app.repo.blocked.collectAsState()
@@ -512,11 +520,32 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                 }
             }
             if (refreshing && entries.isNotEmpty()) Text(if (progress.isNullOrEmpty()) "Syncing bookmarks…" else progress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, bottom = 4.dp))
-            if (entries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("unread" to "Unread first", "updated" to "Updated", "added" to "Added", "az" to "A–Z")) { (id, label) -> FilterChip(sort == id, { sort = id }, { Text(label) }) }
-            }
-            MangaGrid {
-                items(shown, key = { it.slug }) { e ->
+            MangaGrid(state = grid) {
+                if (entries.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Library · ${shown.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Box {
+                                TextButton({ sortMenu = true }) { Text(sorts.getValue(sort)) }
+                                androidx.compose.material3.DropdownMenu(sortMenu, { sortMenu = false }) {
+                                    for ((id, label) in sorts) androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(label) }, onClick = { sort = id; sortMenu = false },
+                                    )
+                                }
+                            }
+                            TextButton({
+                                listMode = !listMode
+                                layoutPrefs.edit().putBoolean("list", listMode).apply()
+                            }) { Text(if (listMode) "Grid" else "List") }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf("All", "New", "Continue", "Bookmarks", "Offline", "Latest read")) { label ->
+                                FilterChip(filter == label, { filter = label }, { Text(label) })
+                            }
+                        }
+                    }
+                }
+                items(shown, key = { it.slug }, span = { GridItemSpan(if (listMode) maxLineSpan else 1) }) { e ->
                     if (!refreshing && restriction == null && e.rating == null) {
                         LaunchedEffect(e.slug) {
                             kotlinx.coroutines.delay(300)
@@ -524,7 +553,9 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onSettings: () -> Unit = 
                         }
                     }
                     val sub = listOfNotNull(e.latestChapter, e.latestAt?.let(::timeAgo)).joinToString(" · ")
-                    MangaTile(e.title, e.cover, sub, if (e.latestId != null && e.latestId !in readIds) "New" else null, e.rating) { onManga(e.slug) }
+                    val isNew = e.latestId != null && e.latestId !in readIds
+                    if (listMode) LibraryBook(e, last[e.slug], isNew, e.slug in offline, { onManga(e.slug) }, onRead)
+                    else MangaTile(e.title, e.cover, sub, if (isNew) "New" else null, e.rating) { onManga(e.slug) }
                 }
                 if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(if (entries.isEmpty()) "Series you bookmark appear here." else "No series match.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

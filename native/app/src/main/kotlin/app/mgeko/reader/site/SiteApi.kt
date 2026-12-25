@@ -22,7 +22,7 @@ class SessionExpired : IllegalStateException("Your mgeko session expired. Sign i
 class AccountPageUnavailable : IllegalStateException("mgeko did not return the requested account page. Try again later.")
 
 private val PAGE_NUMBER = Regex("page=(\\d+)")
-private val CHAPTER_LABEL_PREFIX = Regex("^chapter\\s+", RegexOption.IGNORE_CASE)
+private val CHAPTER_LABEL_PREFIX = Regex("^(chapter|ch\\.?)\\s+", RegexOption.IGNORE_CASE)
 
 /** One page of `/portal/bookmark/`: its series and the highest page number it links to. */
 fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
@@ -33,20 +33,23 @@ fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
     val list = doc.getElementById("_libnovels") ?: throw AccountPageUnavailable()
     val lastPage = doc.select(".pagination a[href*=page=]").mapNotNull { PAGE_NUMBER.find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
     val out = LinkedHashMap<String, MangaCard>()
-    val item = Selector.evaluatorOf("li")
+    val item = Selector.evaluatorOf("li, article, .bookmark-card")
     val image = Selector.evaluatorOf("img")
-    val chapter = Selector.evaluatorOf(".latest-chapter a[href*=/reader/]")
-    val age = Selector.evaluatorOf(".novel-stats > span")
+    val chapter = Selector.evaluatorOf(".latest-chapter a[href*=/reader/], a.chapter-title[href*=/reader/]")
+    val age = Selector.evaluatorOf(".age, .novel-stats > span:not(.type, .rating, .heart)")
     val viewed = Selector.evaluatorOf(".score i[class*=fa-eye]")
     for (a in list.select("a[href*=/manga/]")) {
         val slug = mangaSlugFromHref(a.attr("href")) ?: continue
         if (slug in out) continue
         val li = a.closest(item)
         val img = a.selectFirst(image) ?: li?.selectFirst(image)
-        val title = a.attr("title").ifEmpty { img?.attr("alt").orEmpty().ifEmpty { txt(a) } }
+        val title = a.attr("title").ifEmpty { txt(li?.selectFirst(".novel-title, .comic-card__title")) }
+            .ifEmpty { a.attr("aria-label") }.ifEmpty { img?.attr("alt").orEmpty() }.ifEmpty { txt(a) }
         if (title.isEmpty()) continue
         // The card also names the latest chapter and its age, which saves loading the series page to look for new chapters.
-        val last = li?.selectFirst(chapter)
+        val last = li?.selectFirst(chapter)?.takeIf {
+            chapterIdFromHref(it.attr("href"))?.startsWith("$slug-chapter-") == true || it.parent()?.hasClass("latest-chapter") == true
+        }
         out[slug] = MangaCard(
             slug, title, imgSrc(img),
             latest = last?.let { chapterLabel(txt(it).replace(CHAPTER_LABEL_PREFIX, "")) }?.ifEmpty { null },

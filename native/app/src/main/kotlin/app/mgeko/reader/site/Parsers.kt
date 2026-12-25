@@ -382,7 +382,7 @@ fun parseChapter(id: String, html: String): ChapterData {
 }
 
 /** `commentName` is null until the account has posted a first comment; the picture can only be set after that too. */
-data class Profile(val email: String, val commentName: String?, val avatar: String = "")
+data class Profile(val email: String, val commentName: String?, val avatar: String = "", val stats: Map<String, String> = emptyMap())
 
 const val IMG_BASE = "https://imgsrv5.com"
 
@@ -395,6 +395,7 @@ fun parseProfile(html: String): Profile {
         Regex("email:\\s*'([^']*)'").find(html)?.groupValues?.get(1) ?: "",
         doc.selectFirst("#commentorNameInput")?.attr("value"),
         avatarUrl(doc.selectFirst("#preview")?.attr("src").orEmpty()),
+        accountStats(doc),
     )
     if (profile.email.isBlank() && profile.commentName == null && profile.avatar.isBlank()) throw AccountPageUnavailable()
     return profile

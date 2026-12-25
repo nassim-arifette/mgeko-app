@@ -29,6 +29,8 @@ Mgeko is an unofficial app. I built it for my own use, and the people who run mg
 - Read chapters by scrolling down, or page by page (left to right or right to left), with zoom.
 - Pick up where you stopped. The app remembers the page, and if you read on the website too it continues after the furthest chapter.
 - Keep a library of the series you follow. It follows the bookmarks of your mgeko.cc account and marks the series that have a new chapter.
+- Switch between grid and list views. In list view, resume a chapter on the saved page. Filter by site bookmarks, new chapters, reading history, offline availability or latest chapter read.
+- Open Settings to see chapters marked read, series, offline chapters and your three most-read titles in the library and history. Device totals include imports and synced records. Account counters appear separately when available on the Mgeko settings page.
 - Get a phone notification when a series in your library has a new chapter.
 - Download chapters and read them without a connection.
 - Search the catalogue and filter it by genre, tag, type, status or number of chapters.

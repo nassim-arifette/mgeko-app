@@ -115,7 +115,7 @@ private fun Choice(label: String, options: List<Pair<String, String>>, value: St
 }
 
 @Composable
-fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
+fun SettingsScreen(app: App, onManga: (String) -> Unit, onNotifications: () -> Unit = {}) {
     val s by app.prefs.settings.collectAsState()
     val user by app.prefs.user.collectAsState()
     val expired by app.prefs.sessionExpired.collectAsState()
@@ -230,6 +230,7 @@ fun SettingsScreen(app: App, onNotifications: () -> Unit = {}) {
                 TextButton(onClick = { creating = !creating }) { Text(if (creating) "I have an account" else "Create an account") }
             }
         }
+        ProfileStats(app, user != null, onManga)
         profile?.let { p ->
             var mail by remember(p) { mutableStateOf(p.email) }
             var display by remember(p) { mutableStateOf(p.commentName ?: "") }

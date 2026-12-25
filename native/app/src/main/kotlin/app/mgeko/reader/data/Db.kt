@@ -108,8 +108,33 @@ interface HistoryDao {
     @Query("DELETE FROM history") suspend fun clear()
 }
 
+data class MostRead(val slug: String, val title: String, val chapters: Int)
+
+data class ReadingTotals(val chapters: Int, val series: Int, val saved: Int, val offline: Int, val newSeries: Int)
+
 @Dao
 interface ReadDao {
+    @Query("""
+        SELECT COUNT(*) AS chapters, COUNT(DISTINCT slug) AS series,
+          (SELECT COUNT(*) FROM library) AS saved,
+          (SELECT COUNT(*) FROM downloads WHERE state = ${Download.STATE_DONE}) AS offline,
+          (SELECT COUNT(*) FROM library l WHERE l.latestId IS NOT NULL AND NOT EXISTS
+            (SELECT 1 FROM read r WHERE r.slug = l.slug AND r.chapterId = l.latestId)) AS newSeries
+        FROM read
+    """)
+    fun watchTotals(): Flow<ReadingTotals>
+
+    @Query("""
+        SELECT r.slug AS slug, COALESCE(l.title, h.title, r.slug) AS title, COUNT(*) AS chapters
+        FROM read r LEFT JOIN library l ON r.slug = l.slug LEFT JOIN history h ON r.slug = h.slug
+        WHERE l.slug IS NOT NULL OR h.slug IS NOT NULL
+        GROUP BY r.slug ORDER BY chapters DESC, title COLLATE NOCASE, r.slug LIMIT 3
+    """)
+    fun watchMostRead(): Flow<List<MostRead>>
+
+    @Query("SELECT DISTINCT mangaSlug FROM downloads WHERE state = ${Download.STATE_DONE}")
+    fun watchOfflineSeries(): Flow<List<String>>
+
     @Query("SELECT chapterId FROM read WHERE slug = :slug") fun watch(slug: String): Flow<List<String>>
     @Query("SELECT chapterId FROM read WHERE slug = :slug") suspend fun of(slug: String): List<String>
     @Query("SELECT * FROM read") suspend fun all(): List<ReadChapter>

@@ -144,10 +144,10 @@ class MainActivity : ComponentActivity() {
                         NavHost(nav, "home", Modifier.weight(1f)) {
                             composable("home") { HomeScreen(app, openManga, read, { go("browse") }, { go("history") }, { nav.navigate("settings") }, { nav.navigate("notifications") }) }
                             composable("browse") { BrowseScreen(app, openManga) }
-                            composable("library") { LibraryScreen(app, openManga) { nav.navigate("settings") } }
+                            composable("library") { LibraryScreen(app, openManga, read) { nav.navigate("settings") } }
                             composable("history") { HistoryScreen(app, openManga, read) }
                             composable("downloads") { DownloadsScreen(app, read) }
-                            composable("settings") { SettingsScreen(app) { nav.navigate("notifications") } }
+                            composable("settings") { SettingsScreen(app, openManga) { nav.navigate("notifications") } }
                             composable("manga/{slug}") { MangaScreen(app, it.arguments?.getString("slug").orEmpty(), read, openManga) { genre -> app.browseRequest.value = "popular_all_time" to genre; go("browse") } }
                             composable("comments/{location}") { CommentsScreen(app, it.arguments?.getString("location").orEmpty()) }
                             composable("notifications") { NotificationsScreen(app, openComments) }
