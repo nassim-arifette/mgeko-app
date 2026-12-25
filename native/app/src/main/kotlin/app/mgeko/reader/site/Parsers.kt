@@ -152,19 +152,27 @@ fun tagValue(name: String): String = name.trim().lowercase().replace(Regex("\\s+
 /** Latest chapter releases listed on `/jumbo/manga/` (one card per updated series, newest first). */
 fun parseLatestReleases(html: String): List<MangaCard> {
     val seen = HashSet<String>()
-    return Jsoup.parse(html).select("ul.novel-list.chapters li.novel-item a[href*=/manga/]").mapNotNull { a ->
-        val slug = mangaSlugFromHref(a.attr("href")) ?: return@mapNotNull null
+    // The current feed uses separate links for the cover, title and chapter.
+    return Jsoup.parse(html).select("ul.novel-list.chapters li.novel-item").mapNotNull { item ->
+        val link = item.selectFirst("a[href*=/manga/]") ?: return@mapNotNull null
+        val slug = mangaSlugFromHref(link.attr("href")) ?: return@mapNotNull null
         if (!seen.add(slug)) return@mapNotNull null
-        val latest = txt(a.selectFirst(".chapter-title")).replace(Regex("^chapter\\s+", RegexOption.IGNORE_CASE), "")
+        val chapter = item.selectFirst(".chapter-title")
+        val latest = txt(chapter).replace(Regex("^(chapter|ch\\.?)\\s+", RegexOption.IGNORE_CASE), "")
+        val age = txt(item.selectFirst(".age")).ifEmpty {
+            txt(item.selectFirst(".novel-stats span:not(.type, .rating, .heart)"))
+                .replace(Regex("^.*?added\\s+", RegexOption.IGNORE_CASE), "")
+        }
         MangaCard(
             slug = slug,
-            title = txt(a.selectFirst(".novel-title")).ifEmpty { a.attr("title").ifEmpty { slug } },
-            cover = imgSrc(a.selectFirst("img")),
-            latest = if (latest.isEmpty()) null else chapterLabel(latest),
-            rating = ratingOf(txt(a.selectFirst(".score"))),
-            badge = txt(a.selectFirst(".status")).ifEmpty { null },
-            views = txt(a.selectFirst(".heartsUpdates")).ifEmpty { null },
-            updated = txt(a.selectFirst(".novel-stats span")).replace(Regex("^.*?added\\s+", RegexOption.IGNORE_CASE), "").ifEmpty { null },
+            title = txt(item.selectFirst(".novel-title")).ifEmpty { link.attr("title").ifEmpty { link.attr("aria-label").ifEmpty { slug } } },
+            cover = imgSrc(item.selectFirst("img")),
+            latest = latest.takeUnless { it.isEmpty() || it.equals("View series", ignoreCase = true) }?.let(::chapterLabel),
+            latestId = chapterIdFromHref(chapter?.attr("href")),
+            rating = ratingOf(txt(item.selectFirst(".rating, .score"))),
+            badge = txt(item.selectFirst(".status")).ifEmpty { null },
+            views = txt(item.selectFirst(".heart, .heartsUpdates")).ifEmpty { null },
+            updated = age.ifEmpty { null },
         )
     }
 }

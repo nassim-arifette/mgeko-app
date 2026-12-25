@@ -124,6 +124,35 @@ class ParsersTest {
     }
 
     @Test
+    fun splitFeedLinksKeepChapterAndLikesTogether() {
+        val html = """
+            <article class="novel-item"><a href="/manga/trending/">Trending</a></article>
+            <ul id="feed" class="novel-list chapters">
+              <li class="entry novel-item">
+                <a class="poster" href="/manga/test/"><img src="/media/test.jpg"></a>
+                <a class="bookname novel-title" href="/manga/test/">Test Series</a>
+                <div class="novel-stats"><span class="type">Manhwa</span>
+                  <span class="rating">4.6</span><span class="heart">69</span></div>
+                <a class="read chapter-title" href="/reader/en/test-chapter-67-5-eng-li/">Chapter 67.5</a>
+                <span class="age">18h ago</span>
+              </li>
+              <li class="novel-item"><a href="/manga/test/">Duplicate</a></li>
+              <li class="novel-item"><a href="/manga/other/" aria-label="Other"></a>
+                <span class="novel-stats"><span class="type">Manga</span></span>
+                <a class="chapter-title" href="/manga/other/">View series</a></li>
+            </ul>
+        """
+        assertEquals(
+            listOf(
+                MangaCard("test", "Test Series", absCover("/media/test.jpg"), latest = "Chapter 67.5",
+                    latestId = "test-chapter-67-5-eng-li", rating = 4.6, views = "69", updated = "18h ago"),
+                MangaCard("other", "Other", ""),
+            ),
+            parseLatestReleases(html),
+        )
+    }
+
+    @Test
     fun latestReleases() {
         val items = parseLatestReleases(fixture("latest-feed.html"))
         assertEquals(50, items.size)
