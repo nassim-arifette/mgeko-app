@@ -251,18 +251,41 @@ fun MangaScreen(app: App, slug: String, onRead: (String, Int, String) -> Unit, o
                 listOf("Chapters", "Comments", "Similar").forEachIndexed { i, label -> Tab(tab == i, { tab = i }, text = { Text(label) }) }
             }
         }
+        var chapterQuery by rememberSaveable(d.slug) { mutableStateOf("") }
+        var unreadOnly by rememberSaveable(d.slug) { mutableStateOf(false) }
+        val visibleChapters = remember(d.chapters, chapterQuery, unreadOnly, readIds, oldestFirst) {
+            val term = chapterQuery.trim()
+            val matching = d.chapters.filter { chapter ->
+                (!unreadOnly || chapter.id !in readIds) && chapter.name.contains(term, ignoreCase = true)
+            }
+            if (oldestFirst) matching.asReversed() else matching
+        }
         val chapters: LazyListScope.() -> Unit = {
             item {
                 Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${d.chapters.size} chapters", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    val allRead = readIds.size >= d.chapters.size
-                    IconButton({ scope.launch { app.repo.setRead(d, d.chapters.map { it.id }, !allRead) } }) { Icon(Icons.Outlined.DoneAll, if (allRead) "Mark all unread" else "Mark all read") }
+                    val allRead = d.chapters.isNotEmpty() && d.chapters.all { it.id in readIds }
+                    if (!unreadOnly && chapterQuery.isBlank()) IconButton({ scope.launch { app.repo.setRead(d, d.chapters.map { it.id }, !allRead) } }) { Icon(Icons.Outlined.DoneAll, if (allRead) "Mark all unread" else "Mark all read") }
                     IconButton({ oldestFirst = !oldestFirst }) { Icon(Icons.Outlined.SwapVert, if (oldestFirst) "Oldest first" else "Newest first") }
                 }
             }
             if (d.chapters.isEmpty()) item { Text("No chapters available.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp)) }
+            if (d.chapters.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = chapterQuery, onValueChange = { chapterQuery = it }, singleLine = true,
+                        label = { Text("Find chapter") }, modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        trailingIcon = if (chapterQuery.isEmpty()) null else {
+                            { TextButton({ chapterQuery = "" }) { Text("Clear") } }
+                        },
+                    )
+                    androidx.compose.material3.FilterChip(unreadOnly, { unreadOnly = !unreadOnly }, { Text("Unread") })
+                }
+                if (visibleChapters.isEmpty()) Text("No matching chapters", Modifier.padding(14.dp))
+            }
             // Lazy: only the visible rows of a 900-chapter series are composed.
-            items(if (oldestFirst) d.chapters.asReversed() else d.chapters, key = { it.id }) { c ->
+            items(visibleChapters, key = { it.id }) { c ->
                 val seen = c.id in readIds
                 val current = last?.chapterId == c.id
                 Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { chapterMenu = c }) { onRead(c.id, if (current) last?.page ?: 0 else 0, d.cover) }.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {

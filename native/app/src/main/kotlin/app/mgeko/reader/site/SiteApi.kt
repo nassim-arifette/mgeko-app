@@ -66,6 +66,15 @@ class SiteApi(private val http: Http) {
 
     // ---- Catalogue ----
 
+    suspend fun home(safe: Boolean, latest: List<MangaCard>): Map<String, List<MangaCard>> = withContext(Dispatchers.Default) {
+        val html = async { http.getText("/") }
+        val allowed = if (safe) {
+            val daily = browse(BrowseFilters(sort = "popular_daily", safeMode = true)).items
+            (daily + latest).mapTo(HashSet()) { it.slug }
+        } else null
+        parseHome(html.await(), allowed)
+    }
+
     suspend fun mostViewed(period: String): List<MangaCard> = parseMostViewed(http.getText("/api/most-viewed/?period=$period"))
 
     suspend fun suggest(term: String): List<MangaCard> = parseSuggest(http.getText("/autocomplete?term=" + URLEncoder.encode(term, "UTF-8").replace("+", "%20")))

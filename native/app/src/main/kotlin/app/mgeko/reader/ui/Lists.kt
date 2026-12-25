@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.clickable
@@ -70,6 +71,7 @@ import app.mgeko.reader.site.Catalogue
 import app.mgeko.reader.site.MangaCard
 import app.mgeko.reader.site.SiteJson
 import app.mgeko.reader.site.tagValue
+import app.mgeko.reader.site.enrichUpdates
 import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -87,18 +89,30 @@ fun HomeScreen(
     onHistory: () -> Unit = {}, onSettings: () -> Unit = {}, onNotifications: () -> Unit = {},
 ) {
     // The lists of the last visit show at once; each section is then replaced as its own request comes back.
-    val snapshot = remember { java.io.File(app.filesDir, "home.json") }
+    val settings by app.prefs.settings.collectAsState()
+    val safe = settings.safeMode
+    val snapshot = remember(safe) { java.io.File(app.filesDir, "home-$safe.json") }
     val cards = remember { kotlinx.serialization.builtins.MapSerializer(String.serializer(), kotlinx.serialization.builtins.ListSerializer(MangaCard.serializer())) }
-    var sections by remember {
+    var sections by remember(snapshot) {
         mutableStateOf(runCatching { SiteJson.decodeFromString(cards, snapshot.readText()) }.getOrDefault(emptyMap()))
     }
     var failed by remember { mutableStateOf<Load.Failed?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     var period by rememberSaveable { mutableStateOf("1d") }
-    LaunchedEffect(attempt, period) {
+    LaunchedEffect(period, attempt, safe) {
+        val key = "popular-$period"
+        try {
+            val popular = app.site.mostViewed(period).take(15)
+            sections = sections + (key to popular)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (sections[key] == null) sections = sections + (key to emptyList())
+        }
+    }
+    LaunchedEffect(attempt, safe) {
         failed = null
-        val safe = app.prefs.settings.value.safeMode
         coroutineScope {
             fun section(id: String, load: suspend () -> List<MangaCard>) = launch {
                 try {
@@ -111,31 +125,50 @@ fun HomeScreen(
                     if (id == "latest") failed = Load.Failed(e)
                 }
             }
-            section("popular") { app.site.mostViewed(period).take(15) }
             section("fresh") { app.site.browse(BrowseFilters(sort = "recently_added", safeMode = safe)).items.take(15) }
             section("top") { app.site.browse(BrowseFilters(sort = "rating", safeMode = safe)).items.take(15) }
-            section("latest") { app.site.browse(BrowseFilters(safeMode = safe)).items.take(18) }
-            section("hot") { app.site.hotChapters().take(18) }
+            section("latest") {
+                val latest = app.site.browse(BrowseFilters(safeMode = safe)).items
+                sections = sections + ("latest" to latest.take(18))
+                try {
+                    val home = app.site.home(safe, latest)
+                    sections = sections + ("spot" to home["spot"].orEmpty())
+                    enrichUpdates(latest, home["updates"].orEmpty()).take(18)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    latest.take(18)
+                }
+            }
+            section("hot") { app.site.hotChapters() }
         }
         refreshing = false
-        if (period == "1d") kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { snapshot.writeText(SiteJson.encodeToString(cards, sections)) }
+        val savedSections = sections
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { snapshot.writeText(SiteJson.encodeToString(cards, savedSections)) }
         }
     }
     val user by app.prefs.user.collectAsState()
     val history by app.db.history().watch().collectAsState(emptyList())
     val library by app.db.library().watch().collectAsState(emptyList())
     var forYou by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
+    var expandedHot by rememberSaveable { mutableStateOf(false) }
     var hot by rememberSaveable { mutableStateOf(false) }
     // Recomputed when the library changes, so the section appears right after a backup import.
     LaunchedEffect(library.size, history.size, attempt) {
         forYou = runCatching { app.recommender.forYou() }.onFailure { app.log.add("recommend", it) }.getOrDefault(forYou)
     }
+    val readLatest: (MangaCard) -> Unit = { card ->
+        card.latestId?.let { id ->
+            val page = history.firstOrNull { it.chapterId == id }?.page ?: 0
+            onRead(id, page, card.cover)
+        }
+    }
     val strip: @Composable (List<MangaCard>, Boolean) -> Unit = { list, ranked ->
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(list.size, key = { list[it].slug }) { i ->
                 val m = list[i]
-                Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, stars(m.rating) ?: m.latest, if (ranked) "${i + 1}" else null) { onManga(m.slug) } }
+                Column(Modifier.width(112.dp)) { MangaTile(m.title, m.cover, m.latest, if (ranked) "${i + 1}" else null, m.rating) { onManga(m.slug) } }
             }
         }
     }
@@ -166,6 +199,15 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     ) { Text("Search manga, manhwa…", Modifier.padding(horizontal = 18.dp, vertical = 13.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("Action", "Fantasy", "Romance", "Isekai", "Adventure", "Comedy", "Drama", "Historical")) { genre ->
+                            AssistChip({ app.browseRequest.value = "latest" to genre; onSearch() }, { Text(genre) })
+                        }
+                    }
+                }
+                val spot = sections["spot"].orEmpty().ifEmpty { sections["latest"].orEmpty().filter { it.latestId != null }.take(5) }
+                if (spot.isNotEmpty()) item("spotlight") { Spotlight(spot, onManga, readLatest) }
                 if (history.isNotEmpty()) {
                     item { SectionHead("Continue reading", onHistory) }
                     item {
@@ -180,13 +222,20 @@ fun HomeScreen(
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Section("Trending") }
+                        Box(Modifier.weight(1f)) { Section("Most viewed") }
                         for ((id, label) in listOf("1d" to "Today", "1w" to "Week", "1m" to "Month")) {
                             FilterChip(period == id, { period = id }, { Text(label) }, Modifier.padding(top = 10.dp, end = 8.dp))
                         }
                     }
                 }
-                item { sections["popular"]?.let { strip(it, true) } ?: Waiting() }
+                item {
+                    val popular = sections["popular-$period"]
+                    when {
+                        popular == null -> Waiting()
+                        popular.isEmpty() -> TextButton({ attempt++ }, Modifier.padding(horizontal = 12.dp)) { Text("Ranking unavailable · Retry") }
+                        else -> strip(popular, true)
+                    }
+                }
                 if (forYou.isNotEmpty()) {
                     item {
                         Row(verticalAlignment = Alignment.Bottom) {
@@ -197,7 +246,7 @@ fun HomeScreen(
                     item { strip(forYou, false) }
                 }
                 if (sections["fresh"]?.isEmpty() != true) {
-                    item { SectionHead("New releases", { app.browseRequest.value = "recently_added" to null; onSearch() }) }
+                    item { SectionHead("New on Mgeko", { app.browseRequest.value = "recently_added" to null; onSearch() }) }
                     item { sections["fresh"]?.let { strip(it, false) } ?: Waiting() }
                 }
                 if (sections["top"]?.isEmpty() != true) {
@@ -207,14 +256,21 @@ fun HomeScreen(
                 val feed = if (hot) "hot" else "latest"
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Section("Latest updates") }
-                        FilterChip(!hot, { hot = false }, { Text("Updates") }, Modifier.padding(top = 10.dp, end = 8.dp))
-                        FilterChip(hot, { hot = true }, { Text("Hot chaps") }, Modifier.padding(top = 10.dp, end = 4.dp))
-                        TextButton({ app.browseRequest.value = "latest" to null; onSearch() }, Modifier.padding(top = 8.dp)) { Text("See all") }
+                        Spacer(Modifier.width(12.dp))
+                        FilterChip(!hot, { hot = false }, { Text("Latest updates") }, Modifier.padding(top = 10.dp, end = 8.dp))
+                        FilterChip(hot, { hot = true }, { Text("Hot") }, Modifier.padding(top = 10.dp, end = 4.dp))
+                        Spacer(Modifier.weight(1f))
+                        if (!hot) {
+                            TextButton({ app.browseRequest.value = "latest" to null; onSearch() }, Modifier.padding(top = 8.dp)) { Text("See all") }
+                        } else if (sections["hot"].orEmpty().size > 18) {
+                            TextButton({ expandedHot = !expandedHot }, Modifier.padding(top = 8.dp)) {
+                                Text(if (expandedHot) "Show less" else "See all")
+                            }
+                        }
                     }
                 }
                 if (sections[feed] == null) item { Waiting() }
-                failed?.let { m ->
+                if (!hot) failed?.let { m ->
                     item {
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(m.message, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
@@ -222,12 +278,11 @@ fun HomeScreen(
                         }
                     }
                 }
-                items(sections[feed].orEmpty().chunked(3)) { row ->
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        for (m in row) Box(Modifier.weight(1f)) { MangaTile(m.title, m.cover, listOfNotNull(m.latest ?: stars(m.rating), if (hot) m.views?.let { "♥ $it" } else null).joinToString(" · ")) { onManga(m.slug) } }
-                        repeat(3 - row.size) { Box(Modifier.weight(1f)) }
-                    }
+                if (sections[feed]?.isEmpty() == true && (hot || failed == null)) item {
+                    TextButton({ attempt++ }, Modifier.padding(horizontal = 12.dp)) { Text("No updates loaded · Retry") }
                 }
+                val updates = sections[feed].orEmpty()
+                items(if (hot && !expandedHot) updates.take(18) else updates) { card -> UpdateRow(card, onManga, readLatest) }
             }
         }
     }
@@ -236,7 +291,7 @@ fun HomeScreen(
 @Composable
 private fun Waiting() = Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
 
-private fun stars(rating: Double?) = rating?.takeIf { it > 0 }?.let { "★ %.1f".format(java.util.Locale.US, it) }
+internal fun stars(rating: Double?) = rating?.takeIf { it > 0 }?.let { "★ %.1f".format(java.util.Locale.US, it) }
 
 @Composable
 private fun SectionHead(title: String, onAll: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
