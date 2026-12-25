@@ -33,7 +33,7 @@ fun chapterIdFromHref(href: String?): String? = href?.let { READER_HREF.find(it)
 private val CHAPTER_PREFIX = Regex("^.*-chapter-")
 private val CHAPTER_SUFFIX = Regex("(-eng)?(-li)?$", RegexOption.IGNORE_CASE)
 private val LANGUAGE_SUFFIX = Regex("-eng-?.*$", RegexOption.IGNORE_CASE)
-private val NUMBER_LABEL = Regex("^\\d+(-\\d+)?$")
+private val NUMBER_LABEL = Regex("^\\d+([.-]\\d+)?$")
 private val CHAPTER_NUMBER = Regex("-chapter-(\\d+)(?:-(\\d+))?(?=-|$)")
 private val VIEW_ID = Regex("(\\d+)\\s*\\)")
 

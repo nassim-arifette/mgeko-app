@@ -23,9 +23,9 @@
 Mgeko is an unofficial app. I built it for my own use, and the people who run mgeko.cc have nothing to do with it. It is free and has no ads. It has no analytics. Everything you read in it comes from mgeko.cc, and the only other services it contacts are GitHub, to look for updates, and AniList, MyAnimeList or Kitsu for recommendations and tracking.
 
 ## What you can do with it
+
 - Swipe through Spotlight, jump to the latest chapter or explore a genre from Home.
 - Search chapters by number or name and show only unread chapters.
-
 - Read chapters by scrolling down, or page by page (left to right or right to left), with zoom.
 - Pick up where you stopped. The app remembers the page, and if you read on the website too it continues after the furthest chapter.
 - Keep a library of the series you follow. It follows the bookmarks of your mgeko.cc account and marks the series that have a new chapter.

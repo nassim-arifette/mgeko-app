@@ -29,6 +29,7 @@ class ParsersTest {
 
     @Test
     fun labels() {
+        assertEquals("Chapter 67.5", chapterLabel("67.5"))
         assertEquals("Chapter 45", chapterLabel("45-eng-li"))
         assertEquals("Chapter 44.5", chapterLabel("44-5-eng-li"))
         assertEquals("Chapter 45", chapterLabel("the-shepherd-wizard-chapter-45-eng-li"))
