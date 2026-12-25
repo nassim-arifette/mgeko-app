@@ -452,15 +452,25 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
     val layoutPrefs = remember(app) { app.getSharedPreferences("library-layout", android.content.Context.MODE_PRIVATE) }
     var listMode by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("list", false)) }
     var sortMenu by remember { mutableStateOf(false) }
-    val sorts = mapOf("unread" to "Unread first", "recent" to "Last read", "updated" to "Updated", "added" to "Added", "az" to "A–Z")
+    val synced by app.repo.shelf.collectAsState()
+    val shelf = if (user == null) emptyMap() else synced
+    val folders = remember(shelf) { shelf.values.flatMap { it.folders }.distinct() }
+    var folder by rememberSaveable(user) { mutableStateOf<String?>(null) }
+    var group by rememberSaveable(user) { mutableStateOf("All") }
+    val sorts = mapOf("most" to "Most unread", "unread" to "Unread first", "recent" to "Last read", "updated" to "Updated", "added" to "Added", "az" to "A–Z")
     val grid = rememberLazyGridState()
     var resetScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(query, sort, filter, listMode) {
+    LaunchedEffect(query, sort, filter, listMode, group, folder) {
         if (resetScroll) grid.scrollToItem(0)
         resetScroll = true
     }
-    val shown = remember(entries, query, readIds, sort, filter, last, offline) {
-        librarySelection(entries, query, readIds, sort, filter, last, offline)
+    LaunchedEffect(user) {
+        if (user == null && filter in listOf("Caught up", "Not started", "10+ unread")) filter = "All"
+    }
+    val shown = remember(entries, query, readIds, sort, filter, last, offline, shelf, group, folder) {
+        librarySelection(entries, query, readIds, sort,
+            if (shelf.isEmpty() && filter in listOf("Caught up", "Not started", "10+ unread")) "All" else filter, last, offline, shelf,
+            if (shelf.isEmpty()) "All" else group, folder?.takeIf { it in folders })
     }
     val progress by app.repo.syncing.collectAsState()
     val blocked by app.repo.blocked.collectAsState()
@@ -539,9 +549,18 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
                             }) { Text(if (listMode) "Grid" else "List") }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("All", "New", "Continue", "Bookmarks", "Offline", "Latest read")) { label ->
+                            items(listOf("All", "New", "Continue", "Bookmarks", "Offline", "Latest read") +
+                                if (shelf.isEmpty()) emptyList() else listOf("Caught up", "Not started", "10+ unread")) { label ->
                                 FilterChip(filter == label, { filter = label }, { Text(label) })
                             }
+                        }
+                        if (shelf.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf("All", "Reading", "Plan to read", "On hold", "Completed", "Dropped")) { status ->
+                                FilterChip(group == status, { group = status }, { Text(if (status == "All") "Any status" else status) })
+                            }
+                        }
+                        if (folders.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(folders) { name -> FilterChip(folder == name, { folder = if (folder == name) null else name }, { Text(name) }) }
                         }
                     }
                 }
@@ -554,8 +573,9 @@ fun LibraryScreen(app: App, onManga: (String) -> Unit, onRead: (String, Int, Str
                     }
                     val sub = listOfNotNull(e.latestChapter, e.latestAt?.let(::timeAgo)).joinToString(" · ")
                     val isNew = e.latestId != null && e.latestId !in readIds
-                    if (listMode) LibraryBook(e, last[e.slug], isNew, e.slug in offline, { onManga(e.slug) }, onRead)
-                    else MangaTile(e.title, e.cover, sub, if (isNew) "New" else null, e.rating) { onManga(e.slug) }
+                    val book = shelf[e.slug]
+                    if (listMode) LibraryBook(e, last[e.slug], book, isNew, e.slug in offline, { onManga(e.slug) }, onRead)
+                    else MangaTile(e.title, e.cover, sub, book?.unread?.takeIf { it > 0 }?.let { "$it unread" } ?: if (isNew) "New" else null, e.rating) { onManga(e.slug) }
                 }
                 if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(if (entries.isEmpty()) "Series you bookmark appear here." else "No series match.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

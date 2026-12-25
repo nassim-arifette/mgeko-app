@@ -391,10 +391,11 @@ fun avatarUrl(src: String) = if (src.isEmpty() || src.startsWith("http")) src el
 /** Parses `/portal/settings/`. */
 fun parseProfile(html: String): Profile {
     val doc = Jsoup.parse(html)
+    val account = doc.getElementById("accountBox")
     val profile = Profile(
-        Regex("email:\\s*'([^']*)'").find(html)?.groupValues?.get(1) ?: "",
-        doc.selectFirst("#commentorNameInput")?.attr("value"),
-        avatarUrl(doc.selectFirst("#preview")?.attr("src").orEmpty()),
+        account?.selectFirst("form[data-kind=account] input[name=email]")?.attr("value") ?: Regex("email:\\s*'([^']*)'").find(html)?.groupValues?.get(1) ?: "",
+        account?.selectFirst("input[name=commentor_name]")?.attr("value") ?: doc.selectFirst("#commentorNameInput")?.attr("value"),
+        avatarUrl(doc.selectFirst("#acctAvatar, #preview")?.attr("src").orEmpty()),
         accountStats(doc),
     )
     if (profile.email.isBlank() && profile.commentName == null && profile.avatar.isBlank()) throw AccountPageUnavailable()

@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 class App : Application(), SingletonImageLoader.Factory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val db by lazy { Db.open(this) }
-    val prefs by lazy { Prefs(this, scope) { setProfile(null) } }
+    val prefs by lazy { Prefs(this, scope) { setProfile(null); clearShelf() } }
     val cookies by lazy { PersistentCookieJar(File(filesDir, "cookies.json")) }
 
     /** The WebView's own User-Agent, used for every app request so a Cloudflare clearance earned in the
@@ -66,6 +66,8 @@ class App : Application(), SingletonImageLoader.Factory {
 
     /** When the library was last checked for new chapters, so opening its tab again shortly after does not repeat it. */
     @Volatile var libraryRefreshedAt = 0L
+
+    private fun clearShelf() { repo.shelf.value = emptyMap() }
 
     suspend fun loadProfile() = prefs.withSession { site.profile() }.also(::setProfile)
 

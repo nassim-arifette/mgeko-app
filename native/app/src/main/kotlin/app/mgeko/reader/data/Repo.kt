@@ -57,7 +57,10 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
     /** True while a chapter is being read: the sync then uses few connections and leaves the bandwidth to the pages. */
     @Volatile var gentle = false
 
+    val shelf = kotlinx.coroutines.flow.MutableStateFlow<Map<String, app.mgeko.reader.site.ShelfProgress>>(emptyMap())
+
     private suspend fun syncBookmarks(onProgress: (Int, Int) -> Unit = { _, _ -> }): Synced {
+        val session = prefs.sessionVersion()
         val have = db.library().all().associateByTo(HashMap()) { it.slug }
         val known = have.keys.toHashSet()
         // Don't restore a marker the reader removed while bookmark requests were in flight.
@@ -73,12 +76,16 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                 val old = have[m.slug]
                 if (old == null) added++
                 var e = (old ?: LibraryEntry(m.slug, m.title, m.cover, addedAt = now)).copy(remote = true)
+                m.progress?.let { progress ->
+                    e = e.copy(title = m.title, cover = m.cover.ifEmpty { e.cover },
+                        latestAt = progress.updatedAt.takeIf { it > 0 } ?: e.latestAt)
+                }
                 if (m.latestId != null) {
                     covered += m.slug
                     if (m.latestId != e.latestId || e.latestAt == null) e = e.copy(
                         latestChapter = m.latest ?: chapterLabel(m.latestId),
                         latestId = m.latestId,
-                        latestAt = chapterTime("", m.updated.orEmpty(), now).takeIf { it > 0 } ?: e.latestAt,
+                        latestAt = m.progress?.updatedAt?.takeIf { it > 0 } ?: chapterTime("", m.updated.orEmpty(), now).takeIf { it > 0 } ?: e.latestAt,
                         checkedAt = now,
                     )
                     if (m.latestViewed == true) {
@@ -109,6 +116,8 @@ class Repo(private val db: Db, private val site: SiteApi, private val prefs: Pre
                 arrived.close()
             }
         }
+        if (prefs.sessionVersion() != session) throw SessionExpired()
+        shelf.value = remote.mapNotNull { card -> card.progress?.let { card.slug to it } }.toMap()
         // An empty answer is not trusted to mean "everything was removed".
         if (remote.isNotEmpty()) {
             val slugs = remote.mapTo(HashSet()) { it.slug }

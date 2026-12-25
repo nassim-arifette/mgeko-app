@@ -26,6 +26,9 @@ private val CHAPTER_LABEL_PREFIX = Regex("^(chapter|ch\\.?)\\s+", RegexOption.IG
 
 /** One page of `/portal/bookmark/`: its series and the highest page number it links to. */
 fun parseBookmarksPage(html: String): Pair<List<MangaCard>, Int> {
+    if ("shelf-data" in html) {
+        Jsoup.parse(html).getElementById("shelf-data")?.let { return parseShelf(it.data()) to 1 }
+    }
     // Parse only the bookmark list and pagination when present, skipping the site chrome.
     val cut = html.indexOf("id=\"_libnovels\"").let { if (it > 0) html.lastIndexOf('<', it) else -1 }
     val doc = Jsoup.parse(if (cut > 0) html.substring(cut) else html)
@@ -176,9 +179,22 @@ class SiteApi(private val http: Http) {
         return session() to txt(Jsoup.parse(text).selectFirst(".an-error, .error, .errorlist, .alert, .messages"))
     }
 
-    /** Email and comment display name from `/portal/settings/`; the name is null when the account has never commented. */
     suspend fun profile(): Profile = accountPage {
-        parseProfile(http.getText("/portal/settings/", fresh = true, cacheable = false))
+        val html = http.getText("/portal/bookmark/?tab=settings", fresh = true, cacheable = false)
+        val page = if ("accountBox" in html || "commentorNameInput" in html) html
+            else http.getText("/portal/settings/", fresh = true, cacheable = false)
+        parseProfile(page)
+    }
+
+    suspend fun readerStats(): ReaderStats = accountPage {
+        withContext(Dispatchers.Default) {
+            val stats = parseReaderStats(http.getText("/portal/bookmark/?tab=stats", fresh = true, cacheable = false))
+            try {
+                stats.copy(medals = parseMedals(http.getText("/portal/bookmark/?tab=achievements", fresh = true, cacheable = false)))
+            } catch (_: java.io.IOException) {
+                stats
+            }
+        }
     }
 
     /** Changes the account email and/or password (empty password = unchanged). Returns the saved email. */

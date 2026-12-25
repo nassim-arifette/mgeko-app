@@ -1,6 +1,10 @@
 package app.mgeko.reader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import app.mgeko.reader.site.ReaderStats
+import app.mgeko.reader.site.ShelfProgress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -36,11 +40,63 @@ private fun Metrics(title: String, values: List<Pair<String, String>>, footer: S
 
 @Composable
 internal fun ProfileStats(app: App, signedIn: Boolean, onManga: (String) -> Unit) {
-    val account by app.profile.collectAsState()
+    val user by app.prefs.user.collectAsState()
     val totals by remember(app) { app.db.read().watchTotals() }.collectAsState(null)
     val leaders by remember(app) { app.db.read().watchMostRead() }.collectAsState(emptyList())
-    val stats = account?.stats.orEmpty()
-    if (signedIn && stats.isNotEmpty()) Metrics("Mgeko account", stats.toList())
+    if (signedIn && user != null) {
+        var panel by remember(user) { mutableStateOf<ReaderStats?>(null) }
+        var attempt by remember(user) { mutableIntStateOf(0) }
+        var loading by remember(user) { mutableStateOf(true) }
+        var failed by remember(user) { mutableStateOf(false) }
+        LaunchedEffect(user, attempt) {
+            loading = true
+            failed = false
+            try {
+                panel = app.prefs.withSession { app.site.readerStats() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                loading = false
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (failed) "Could not refresh Mgeko stats" else "Mgeko account", Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else TextButton({ attempt++ }) { Text(if (failed) "Retry" else "Refresh") }
+        }
+        panel?.let { stats ->
+            Metrics("Reading stats", stats.totals.toList())
+            if (stats.top.isNotEmpty()) {
+                Text("Most read on Mgeko", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(stats.top) { i, book ->
+                        Box(Modifier.width(108.dp)) {
+                            MangaTile(book.title, book.cover, book.latest, "#${i + 1}") { onManga(book.slug) }
+                        }
+                    }
+                }
+            }
+            if (stats.medals.isNotEmpty()) {
+                val earned = stats.medals.values.count { it }
+                Text("Achievements · $earned / ${stats.medals.size}", Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.titleMedium)
+                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(stats.medals.toList()) { _, medal ->
+                        Surface(shape = RoundedCornerShape(14.dp),
+                            color = if (medal.second) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(medal.first, fontWeight = FontWeight.SemiBold)
+                                Text(if (medal.second) "Earned" else "Locked", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     totals?.let { t ->
         Metrics("Reading on this device", listOf(
             "Chapters marked read" to t.chapters.toString(),
@@ -70,7 +126,7 @@ internal fun ProfileStats(app: App, signedIn: Boolean, onManga: (String) -> Unit
 
 @Composable
 internal fun LibraryBook(
-    book: LibraryEntry, history: HistoryEntry?, isNew: Boolean, offline: Boolean,
+    book: LibraryEntry, history: HistoryEntry?, progress: ShelfProgress?, isNew: Boolean, offline: Boolean,
     details: () -> Unit, read: (String, Int, String) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().clickable(onClick = details), verticalAlignment = Alignment.CenterVertically) {
@@ -78,12 +134,15 @@ internal fun LibraryBook(
         Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             val facts = listOfNotNull(stars(book.rating), if (offline) "Offline" else null,
-                if (book.remote == true) "Bookmarked" else null)
+                progress?.status ?: if (book.remote == true) "Bookmarked" else null)
             if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             val latest = listOfNotNull(if (isNew) "New" else null, book.latestChapter, book.latestAt?.let(::timeAgo))
             if (latest.isNotEmpty()) Text(latest.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall,
                 color = if (isNew) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (progress != null) {
+                Text("${progress.read} read · ${progress.unread} unread", style = MaterialTheme.typography.bodySmall)
+            }
             if (history != null) {
                 val count = history.pageCount
                 if (count > 0) LinearProgressIndicator(
@@ -93,6 +152,10 @@ internal fun LibraryBook(
                 TextButton({ read(history.chapterId, history.page, book.cover) }, contentPadding = PaddingValues(0.dp)) {
                     Text("Resume · ${history.chapterName}" + if (count > 0) " · p. ${history.page + 1}/$count" else "",
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else if (progress?.next != null && progress.status != "Completed") {
+                TextButton({ read(progress.next, 0, book.cover) }, contentPadding = PaddingValues(0.dp)) {
+                    Text(if (progress.read == 0) "Start reading" else "Continue · Ch. ${progress.start}")
                 }
             } else if (book.latestId != null) {
                 TextButton({ read(book.latestId, 0, book.cover) }, contentPadding = PaddingValues(0.dp)) { Text("Read latest") }

@@ -15,6 +15,7 @@ data class MangaCard(
     val latestId: String? = null,
     /** Whether the account viewed that latest chapter; null when the page does not say. */
     val latestViewed: Boolean? = null,
+    @kotlinx.serialization.Transient val progress: ShelfProgress? = null,
 )
 
 data class BrowseFilters(
